@@ -70,15 +70,20 @@ async function getOkatsuDownloadByUrl(youtubeUrl) {
 
 async function songCommand(sock, chatId, message) {
     try {
-        const text = message.message?.conversation || message.message?.extendedTextMessage?.text || '';
+        // The dispatcher passes the whole message, so ".song <arg>" arrives with
+        // the command still attached. Strip it, otherwise the YouTube URL handed
+        // to the downloader is literally ".song https://…" and fails.
+        const raw = message.message?.conversation || message.message?.extendedTextMessage?.text || '';
+        const text = raw.trim().replace(/^[^\s]+(\s+|$)/, '').trim();
         if (!text) {
             await sock.sendMessage(chatId, { text: 'Usage: .song <song name or YouTube link>' }, { quoted: message });
             return;
         }
 
         let video;
-        if (text.includes('youtube.com') || text.includes('youtu.be')) {
-			video = { url: text };
+        const link = text.match(/https?:\/\/(?:www\.|m\.)?(?:youtube\.com|youtu\.be)\/[^\s]+/i);
+        if (link) {
+			video = { url: link[0] };
         } else {
 			const search = await yts(text);
 			if (!search || !search.videos.length) {
