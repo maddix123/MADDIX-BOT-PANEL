@@ -50,7 +50,12 @@ function readFile(log = console.log) {
     state._mtime = st.mtimeMs;
     state._loaded = true;
     const changed = apply(obj);
-    if (changed) log(`[branding] live update applied (promo: ${state.promoUrl || 'none'})`);
+    if (changed) {
+      const promo = state.promoUrl
+        ? `${state.promoIcon ? state.promoIcon + ' ' : ''}${state.promoLabel || 'Link'}: ${state.promoUrl}`
+        : 'off';
+      log(`[branding] live update applied (promo: ${promo})`);
+    }
     return changed;
   } catch (_) {
     return false;   // keep last good values

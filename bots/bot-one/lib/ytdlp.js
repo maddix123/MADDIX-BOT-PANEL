@@ -90,18 +90,20 @@ function run(args, timeoutMs, log = () => {}) {
 }
 
 function baseArgs() {
-  // --js-runtimes node: silences the "no JS runtime" nag and keeps formats
-  // available on a plain Node-only server.
+  // --no-simulate is essential: '--print' implies --simulate, which would make
+  // yt-dlp print the title and download NOTHING (exit 0, empty temp dir).
+  // We deliberately do NOT pass --js-runtimes: forcing a JS runtime changes
+  // YouTube's player client and made audio extraction fail with
+  // "Requested format is not available" on this server.
   return [
     '-q', '--no-warnings', '--no-playlist', '--no-progress',
-    '--js-runtimes', 'node',
-    '--no-cache-dir'
+    '--no-cache-dir', '--no-simulate'
   ];
 }
 
 function pickFile(dir) {
   const files = fs.readdirSync(dir).filter((f) => !f.endsWith('.part') && !f.endsWith('.ytdl'));
-  if (!files.length) throw new Error('yt-dlp produced no output file');
+  if (!files.length) throw new Error('yt-dlp produced no output file (nothing downloaded)');
   return path.join(dir, files[0]);
 }
 
@@ -130,13 +132,23 @@ async function downloadAudio(url, opts = {}) {
   return withSlot(async () => {
     const dir = fs.mkdtempSync(path.join(os.tmpdir(), 'maddix-audio-'));
     try {
-      const { stdout } = await run([
+      const audioArgs = (extra) => [
         ...baseArgs(),
         '--print', '%(title)s',
+        ...extra,
         '-x', '--audio-format', 'mp3', '--audio-quality', '5',
         '-o', path.join(dir, 'audio.%(ext)s'),
         url
-      ], timeoutMs, log);
+      ];
+      let stdout;
+      try {
+        ({ stdout } = await run(audioArgs([]), timeoutMs, log));
+      } catch (err) {
+        if (!/format is not available/i.test(err.message)) throw err;
+        // some tracks only expose audio via specific clients — try explicit picks
+        log('[yt-dlp] retrying audio with explicit bestaudio');
+        ({ stdout } = await run(audioArgs(['-f', 'bestaudio/best']), timeoutMs, log));
+      }
 
       const title = stdout.split('\n').map((s) => s.trim()).filter(Boolean).pop() || '';
       const { buffer, ext, size } = readAndClean(dir);
@@ -156,14 +168,24 @@ async function downloadVideo(url, opts = {}) {
   return withSlot(async () => {
     const dir = fs.mkdtempSync(path.join(os.tmpdir(), 'maddix-video-'));
     try {
-      const { stdout } = await run([
+      const videoArgs = (extra) => [
         ...baseArgs(),
         '--print', '%(title)s',
-        '-f', `bv*[height<=${maxHeight}][ext=mp4]+ba[ext=m4a]/bv*[height<=${maxHeight}]+ba/b[ext=mp4]/b`,
+        ...extra,
         '--merge-output-format', 'mp4',
         '-o', path.join(dir, 'video.%(ext)s'),
         url
-      ], timeoutMs, log);
+      ];
+      let stdout;
+      try {
+        ({ stdout } = await run(videoArgs([
+          '-f', `bv*[height<=${maxHeight}][ext=mp4]+ba[ext=m4a]/bv*[height<=${maxHeight}]+ba/b[ext=mp4]/b`
+        ]), timeoutMs, log));
+      } catch (err) {
+        if (!/format is not available/i.test(err.message)) throw err;
+        log('[yt-dlp] retrying video with default format selection');
+        ({ stdout } = await run(videoArgs([]), timeoutMs, log));
+      }
 
       const title = stdout.split('\n').map((s) => s.trim()).filter(Boolean).pop() || '';
       const { buffer, ext, size } = readAndClean(dir);
