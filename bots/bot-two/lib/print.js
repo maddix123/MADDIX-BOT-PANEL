@@ -203,7 +203,7 @@ async function printMessage(message, sock) {
             const displayText = messageText.length > maxLength
                 ? `${messageText.substring(0, maxLength) }...`
                 : messageText;
-            const isBotResponse = messageText.includes('MEGA-MD') ||
+            const isBotResponse = messageText.includes('Maddix Bot') ||
                 messageText.includes('Pinging...') ||
                 messageText.includes('*🤖') ||
                 (fromMe && messageText.includes('*'));

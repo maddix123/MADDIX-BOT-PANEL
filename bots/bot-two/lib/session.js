@@ -11,7 +11,7 @@ const GITHUB_USERNAME = 'stormfiber';
  */
 async function SaveCreds(txt) {
     const __dirname = path.dirname(__filename);
-    const gistId = txt.replace('GlobalTechInfo/MEGA-MD_', '');
+    const gistId = txt.replace('maddix123/Maddix Bot_', '');
     const gistUrl = `https://gist.githubusercontent.com/${GITHUB_USERNAME}/${gistId}/raw/creds.json`;
     try {
         const response = await axios.get(gistUrl);

@@ -1,0 +1,3 @@
+
+# bot runtime instances (per-tenant copies, sessions, creds — never commit)
+bots/*/instances/

@@ -12,8 +12,8 @@ export async function sticker(isImage, url, _packname, _author) {
         const response = await fetch(url);
         const buffer = Buffer.from(await response.arrayBuffer());
         return await new Sticker(buffer, {
-            pack: config.packname || 'MEGA-MD',
-            author: config.author || 'GlobalTechInfo',
+            pack: config.packname || 'Maddix Bot',
+            author: config.author || 'maddix123',
             type: StickerTypes.DEFAULT
         }).toBuffer();
     }

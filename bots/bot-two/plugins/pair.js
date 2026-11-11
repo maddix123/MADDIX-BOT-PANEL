@@ -3,7 +3,7 @@ export default {
     command: 'pair',
     aliases: ['paircode', 'session', 'getsession', 'sessionid'],
     category: 'general',
-    description: 'Get session id for MEGA-MD',
+    description: 'Get session id for Maddix Bot',
     usage: '.pair 92305395XXXX',
     async handler(sock, message, args, context) {
         const { chatId } = context;
@@ -12,7 +12,7 @@ export default {
             isForwarded: true,
             forwardedNewsletterMessageInfo: {
                 newsletterJid: '120363319098372999@newsletter',
-                newsletterName: 'MEGA MD',
+                newsletterName: 'Maddix Bot',
                 serverMessageId: -1
             }
         };
@@ -43,7 +43,7 @@ export default {
                 if (pairingCode.includes("Unavailable") || pairingCode.includes("Error")) {
                     throw new Error("Server is busy");
                 }
-                const successText = `✅ *MEGA-MD PAIRING CODE*\n\n` +
+                const successText = `✅ *Maddix Bot PAIRING CODE*\n\n` +
                     `Code: *${pairingCode}*\n\n` +
                     `*How to use:*\n` +
                     `1. Open WhatsApp Settings\n` +

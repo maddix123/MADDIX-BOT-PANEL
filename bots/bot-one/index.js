@@ -1,6 +1,6 @@
 /**
- * Knight Bot - A WhatsApp Bot
- * Copyright (c) 2024 Professor
+ * Maddix Bot - A WhatsApp Bot
+ * Copyright (c) 2024 maddix pro
  * 
  * This program is free software: you can redistribute it and/or modify
  * it under the terms of the MIT License.
@@ -10,7 +10,7 @@
  * - Pair Code implementation inspired by TechGod143 & DGXEON
  */
 require('dotenv').config();
-const MADDIX_INSTANCE_ID = process.env.INSTANCE_ID || 'knight';
+const MADDIX_INSTANCE_ID = process.env.INSTANCE_ID || 'maddix';
 const MADDIX_PANEL_URL = process.env.PANEL_URL || 'http://localhost:4000';
 const MADDIX_PAIRING = (process.env.PAIRING_NUMBER||'').replace(/\D/g,'');
 if(MADDIX_PAIRING){ global.phoneNumber = MADDIX_PAIRING; }
@@ -85,7 +85,7 @@ let phoneNumber = "911234567890"
 try{ if(MADDIX_PAIRING){ const fsx=require('fs'); let o=[]; try{o=JSON.parse(fsx.readFileSync('./data/owner.json','utf8'))}catch(e){} if(!o.includes(MADDIX_PAIRING)){ o.push(MADDIX_PAIRING); fsx.writeFileSync('./data/owner.json', JSON.stringify(o,null,2)); } } }catch(e){}
 let owner = JSON.parse(fs.readFileSync('./data/owner.json'))
 
-global.botname = process.env.BOT_NAME || "KNIGHT BOT"
+global.botname = process.env.BOT_NAME || "MADDIX BOT"
 global.themeemoji = "•"
 const pairingCode = !!phoneNumber || process.argv.includes("--pairing-code")
 const useMobile = process.argv.includes("--mobile")
@@ -173,7 +173,7 @@ async function startXeonBotInc() {
                             isForwarded: true,
                             forwardedNewsletterMessageInfo: {
                                 newsletterJid: '120363161513685998@newsletter',
-                                newsletterName: 'KnightBot MD',
+                                newsletterName: 'Maddix Bot',
                                 serverMessageId: -1
                             }
                         }
@@ -284,7 +284,7 @@ async function startXeonBotInc() {
                         isForwarded: true,
                         forwardedNewsletterMessageInfo: {
                             newsletterJid: '120363161513685998@newsletter',
-                            newsletterName: 'KnightBot MD',
+                            newsletterName: 'Maddix Bot',
                             serverMessageId: -1
                         }
                     }
@@ -294,7 +294,7 @@ async function startXeonBotInc() {
             }
 
             await delay(1999)
-            console.log(chalk.yellow(`\n\n                  ${chalk.bold.blue(`[ ${global.botname || 'KNIGHT BOT'} ]`)}\n\n`))
+            console.log(chalk.yellow(`\n\n                  ${chalk.bold.blue(`[ ${global.botname || 'MADDIX BOT'} ]`)}\n\n`))
             console.log(chalk.cyan(`< ================================================== >`))
             console.log(chalk.magenta(`\n${global.themeemoji || '•'} YT CHANNEL: MR UNIQUE HACKER`))
             console.log(chalk.magenta(`${global.themeemoji || '•'} GITHUB: mrunqiuehacker`))

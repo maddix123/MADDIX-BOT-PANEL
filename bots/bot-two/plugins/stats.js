@@ -1,14 +1,14 @@
 /*****************************************************************************
  *                                                                           *
- *                     Developed By Qasim Ali                                *
+ *                     Developed By maddix pro                                *
  *                                                                           *
- *  🌐  GitHub   : https://github.com/GlobalTechInfo                         *
- *  ▶️  YouTube  : https://youtube.com/@GlobalTechInfo                       *
- *  💬  WhatsApp : https://whatsapp.com/channel/0029VagJIAr3bbVBCpEkAM07     *
+ *  🌐  GitHub   : https://github.com/maddix123                         *
+ *  ▶️  YouTube  : https://whatsapp.com/channel/YOUR_CHANNEL_ID                       *
+ *  💬  WhatsApp : https://whatsapp.com/channel/YOUR_CHANNEL_ID     *
  *                                                                           *
- *    © 2026 GlobalTechInfo. All rights reserved.                            *
+ *    © 2026 maddix123. All rights reserved.                            *
  *                                                                           *
- *    Description: This file is part of the MEGA-MD Project.                 *
+ *    Description: This file is part of the Maddix Bot Project.                 *
  *                 Unauthorized copying or distribution is prohibited.       *
  *                                                                           *
  *****************************************************************************/
@@ -42,7 +42,7 @@ export default {
                     isForwarded: true,
                     forwardedNewsletterMessageInfo: {
                         newsletterJid: '120363319098372999@newsletter',
-                        newsletterName: 'MEGA MD PERFORMANCE',
+                        newsletterName: 'Maddix Bot PERFORMANCE',
                         serverMessageId: -1
                     }
                 }
@@ -56,15 +56,15 @@ export default {
 };
 /*****************************************************************************
  *                                                                           *
- *                     Developed By Qasim Ali                                *
+ *                     Developed By maddix pro                                *
  *                                                                           *
- *  🌐  GitHub   : https://github.com/GlobalTechInfo                         *
- *  ▶️  YouTube  : https://youtube.com/@GlobalTechInfo                       *
- *  💬  WhatsApp : https://whatsapp.com/channel/0029VagJIAr3bbVBCpEkAM07     *
+ *  🌐  GitHub   : https://github.com/maddix123                         *
+ *  ▶️  YouTube  : https://whatsapp.com/channel/YOUR_CHANNEL_ID                       *
+ *  💬  WhatsApp : https://whatsapp.com/channel/YOUR_CHANNEL_ID     *
  *                                                                           *
- *    © 2026 GlobalTechInfo. All rights reserved.                            *
+ *    © 2026 maddix123. All rights reserved.                            *
  *                                                                           *
- *    Description: This file is part of the MEGA-MD Project.                 *
+ *    Description: This file is part of the Maddix Bot Project.                 *
  *                 Unauthorized copying or distribution is prohibited.       *
  *                                                                           *
  *****************************************************************************/

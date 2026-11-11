@@ -20,7 +20,7 @@ export default {
             contextInfo: {
                 externalAdReply: {
                     title,
-                    body: 'Shared via Mega Md',
+                    body: 'Shared via Maddix Md',
                     thumbnailUrl: url || 'https://i.ibb.co/3S6f0mS/default.jpg',
                     mediaType: 1,
                     renderLargerThumbnail: true,

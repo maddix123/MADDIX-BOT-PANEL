@@ -1,6 +1,6 @@
 services:
   - type: web
-    name: mega-md
+    name: maddix-bot
     runtime: docker
     dockerfilePath: lib/Dockerfile
     envVars:
@@ -9,7 +9,7 @@ services:
       - key: OWNER_NUMBER
         value: "923000000000"
       - key: BOT_NAME
-        value: "MEGA-MD"
+        value: "Maddix Bot"
       - key: COMMAND_MODE
         value: "public"
       - key: TIMEZONE

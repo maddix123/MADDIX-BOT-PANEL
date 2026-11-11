@@ -1,12 +1,12 @@
 /*****************************************************************************
  *                                                                           *
- *                     Developed By Qasim Ali                                *
+ *                     Developed By maddix pro                                *
  *                                                                           *
- *  🌐  GitHub   : https://github.com/GlobalTechInfo                         *
- *  ▶️  YouTube  : https://youtube.com/@GlobalTechInfo                       *
- *  💬  WhatsApp : https://whatsapp.com/channel/0029VagJIAr3bbVBCpEkAM07     *
+ *  🌐  GitHub   : https://github.com/maddix123                         *
+ *  ▶️  YouTube  : https://whatsapp.com/channel/YOUR_CHANNEL_ID                       *
+ *  💬  WhatsApp : https://whatsapp.com/channel/YOUR_CHANNEL_ID     *
  *                                                                           *
- *    © 2026 GlobalTechInfo. All rights reserved.                            *
+ *    © 2026 maddix123. All rights reserved.                            *
  *                                                                           *
  *****************************************************************************/
 import { downloadContentFromMessage } from '@whiskeysockets/baileys';

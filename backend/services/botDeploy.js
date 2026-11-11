@@ -2,6 +2,7 @@ import { spawn, exec } from 'child_process';
 import fs from 'fs';
 import path from 'path';
 import { fileURLToPath } from 'url';
+import Branding from '../models/Branding.js';
 
 const __filename = fileURLToPath(import.meta.url);
 const __dirname = path.dirname(__filename);
@@ -87,14 +88,23 @@ async function copyBotFilesRecursive(src, dest) {
 async function createInstanceConfig(instanceDir, botInstance) {
   const pairingNumber = (botInstance.phoneNumber || '256700000000').replace(/\D/g, '');
 
-  // Owner of THIS bot instance is the renter, not the panel admin.
-  // Previously hardcoded to 256700000000 which sent every bot's
-  // "connected" DM to the panel admin instead of the actual user.
+  // Brand comes from the admin-controlled Branding doc, so the admin can rename
+  // the bot or change the WhatsApp channel from the portal without editing code.
+  const branding = await Branding.getBranding();
+  const suffix = botInstance.botType === 'bot-one' ? 'One' : 'Two';
+
+  // OWNER_NUMBER stays the renter (they must be able to run owner-only commands
+  // on their own instance). BRAND_OWNER_NUMBER is what appears in menus/footers.
   const envContent = `
 SESSION_ID=${botInstance.instanceId}
-BOT_NAME="Maddix ${botInstance.botType === 'bot-one' ? 'Bot One' : 'Bot Two'}"
-BOT_OWNER="Maddix Portal"
+BOT_NAME="${branding.botName} ${suffix}"
+BOT_OWNER="${branding.botOwner}"
 OWNER_NUMBER="${pairingNumber}"
+BRAND_OWNER_NUMBER="${branding.ownerNumber}"
+PACKNAME="${branding.packname}"
+AUTHOR="${branding.author}"
+CHANNEL_LINK="${branding.channelLink}"
+GROUP_LINK="${branding.groupLink}"
 INSTANCE_ID="${botInstance.instanceId}"
 PAIRING_NUMBER="${pairingNumber}"
 PANEL_URL="${PANEL_URL}"

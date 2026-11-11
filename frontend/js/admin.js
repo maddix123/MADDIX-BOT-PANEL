@@ -11,6 +11,7 @@ document.addEventListener('DOMContentLoaded', () => {
   loadBots();
   loadBotPricing();
   loadPackages();
+  loadBranding();
 });
 
 // ==================== STATS ====================
@@ -438,6 +439,55 @@ async function deletePackage(pkgId) {
     if (!res.ok) throw new Error('Failed to delete package');
     showToast('success', 'Package Deleted', 'Package deleted successfully');
     loadPackages();
+  } catch (err) {
+    showToast('error', 'Error', err.message);
+  }
+}
+
+
+// ==================== BOT BRANDING ====================
+async function loadBranding() {
+  try {
+    const res = await fetch(`${API_URL}/admin/branding`, {
+      headers: { 'Authorization': `Bearer ${token}` }
+    });
+    if (!res.ok) throw new Error('Failed to load branding');
+    const { branding } = await res.json();
+    document.getElementById('brand-bot-name').value = branding.botName || '';
+    document.getElementById('brand-bot-owner').value = branding.botOwner || '';
+    document.getElementById('brand-owner-number').value = branding.ownerNumber || '';
+    document.getElementById('brand-packname').value = branding.packname || '';
+    document.getElementById('brand-author').value = branding.author || '';
+    document.getElementById('brand-channel-link').value = branding.channelLink || '';
+    document.getElementById('brand-group-link').value = branding.groupLink || '';
+  } catch (err) {
+    showToast('error', 'Error', err.message);
+  }
+}
+
+async function saveBranding() {
+  const payload = {
+    botName: document.getElementById('brand-bot-name').value.trim(),
+    botOwner: document.getElementById('brand-bot-owner').value.trim(),
+    ownerNumber: document.getElementById('brand-owner-number').value.trim(),
+    packname: document.getElementById('brand-packname').value.trim(),
+    author: document.getElementById('brand-author').value.trim(),
+    channelLink: document.getElementById('brand-channel-link').value.trim(),
+    groupLink: document.getElementById('brand-group-link').value.trim()
+  };
+  try {
+    const res = await fetch(`${API_URL}/admin/branding`, {
+      method: 'PUT',
+      headers: {
+        'Authorization': `Bearer ${token}`,
+        'Content-Type': 'application/json'
+      },
+      body: JSON.stringify(payload)
+    });
+    const data = await res.json();
+    if (!res.ok) throw new Error(data.error || 'Failed to save branding');
+    showToast('success', 'Saved', 'Branding updated. Restart bots to apply.');
+    loadBranding();
   } catch (err) {
     showToast('error', 'Error', err.message);
   }

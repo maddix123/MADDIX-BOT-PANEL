@@ -1,5 +1,5 @@
 {
-  "name": "mega-md",
+  "name": "maddix-bot",
   "version": "6.0.0",
   "description": "High performance multi-device WhatsApp bot",
   "type": "module",
@@ -28,22 +28,22 @@
   "keywords": [
     "whatsapp-bot",
     "baileys-bot",
-    "Mega-Md",
+    "Maddix-Md",
     "Suhail-Md",
     "multi-device",
     "nodejs-bot",
     "javascript-bot"
   ],
-  "homepage": "https://github.com/GlobalTechInfo/MEGA-MD",
+  "homepage": "https://github.com/maddix123/MADDIX-BOT-PANEL",
   "repository": {
     "type": "git",
-    "url": "git+https://github.com/GlobalTechInfo/MEGA-MD.git"
+    "url": "git+https://github.com/maddix123/MADDIX-BOT-PANEL.git"
   },
   "bugs": {
-    "url": "https://github.com/GlobalTechInfo/MEGA-MD/issues"
+    "url": "https://github.com/maddix123/MADDIX-BOT-PANEL/issues"
   },
   "license": "MIT",
-  "author": "Qasim Ali",
+  "author": "maddix pro",
   "dependencies": {
     "@hapi/boom": "^10.0.1",
     "@whiskeysockets/baileys": "^7.0.0-rc13",

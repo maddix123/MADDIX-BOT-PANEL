@@ -1,0 +1,42 @@
+import mongoose from 'mongoose';
+
+/**
+ * Branding / settings the admin can change from the portal.
+ *
+ * Single document (key: 'branding'). Values here are what every deployed bot
+ * instance receives as environment variables, so changing them in the admin UI
+ * and restarting a bot is all that's needed to re-brand it — no code edits.
+ */
+const brandingSchema = new mongoose.Schema({
+  key: { type: String, default: 'branding', unique: true },
+
+  // Bot identity
+  botName: { type: String, default: 'Maddix Bot', trim: true },
+  botOwner: { type: String, default: 'maddix pro', trim: true },
+  ownerNumber: { type: String, default: '256700000000', trim: true },
+  packname: { type: String, default: 'Maddix Bot', trim: true },
+  author: { type: String, default: 'maddix pro', trim: true },
+
+  // Links
+  channelLink: {
+    type: String,
+    default: 'https://whatsapp.com/channel/YOUR_CHANNEL_ID',
+    trim: true
+  },
+  groupLink: {
+    type: String,
+    default: 'https://chat.whatsapp.com/YOUR_GROUP_CODE',
+    trim: true
+  },
+
+  updatedBy: { type: mongoose.Schema.Types.ObjectId, ref: 'User' }
+}, { timestamps: true });
+
+/** Fetch the single branding doc, creating it with defaults if missing. */
+brandingSchema.statics.getBranding = async function () {
+  let doc = await this.findOne({ key: 'branding' });
+  if (!doc) doc = await this.create({ key: 'branding' });
+  return doc;
+};
+
+export default mongoose.model('Branding', brandingSchema);

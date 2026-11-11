@@ -1,15 +1,15 @@
 import config from '../config.js';
 /*****************************************************************************
  *                                                                           *
- *                     Developed By Qasim Ali                                *
+ *                     Developed By maddix pro                                *
  *                                                                           *
- *  🌐  GitHub   : https://github.com/GlobalTechInfo                         *
- *  ▶️  YouTube  : https://youtube.com/@GlobalTechInfo                       *
- *  💬  WhatsApp : https://whatsapp.com/channel/0029VagJIAr3bbVBCpEkAM07     *
+ *  🌐  GitHub   : https://github.com/maddix123                         *
+ *  ▶️  YouTube  : https://whatsapp.com/channel/YOUR_CHANNEL_ID                       *
+ *  💬  WhatsApp : https://whatsapp.com/channel/YOUR_CHANNEL_ID     *
  *                                                                           *
- *    © 2026 GlobalTechInfo. All rights reserved.                            *
+ *    © 2026 maddix123. All rights reserved.                            *
  *                                                                           *
- *    Description: This file is part of the MEGA-MD Project.                 *
+ *    Description: This file is part of the Maddix Bot Project.                 *
  *                 Unauthorized copying or distribution is prohibited.       *
  *                                                                           *
  *****************************************************************************/
@@ -29,7 +29,7 @@ function formatTime() {
 const menuStyles = [
     {
         render({ _title, info, categories, prefix }) {
-            let t = `╭━━『 *MEGA MENU* 』━⬣\n`;
+            let t = `╭━━『 *MADDIX MENU* 』━⬣\n`;
             t += `┃ ✨ *Bot: ${info.bot}*\n`;
             t += `┃ 🔧 *Prefix: ${info.prefix}*\n`;
             t += `┃ 📦 *Plugin: ${info.total}*\n`;
@@ -46,7 +46,7 @@ const menuStyles = [
     },
     {
         render({ _title, info, categories, prefix }) {
-            let t = `◈╭─❍「 *MEGA MENU* 」❍\n`;
+            let t = `◈╭─❍「 *MADDIX MENU* 」❍\n`;
             t += `◈├• 🌟 *Bot: ${info.bot}*\n`;
             t += `◈├• ⚙️ *Prefix: ${info.prefix}*\n`;
             t += `◈├• 🍫 *Plugins: ${info.total}*\n`;
@@ -63,7 +63,7 @@ const menuStyles = [
     },
     {
         render({ _title, info, categories, prefix }) {
-            let t = `┏━━━━ *MEGA MENU* ━━━┓\n`;
+            let t = `┏━━━━ *MADDIX MENU* ━━━┓\n`;
             t += `┃• *Bot : ${info.bot}*\n`;
             t += `┃• *Prefixes : ${info.prefix}*\n`;
             t += `┃• *Plugins : ${info.total}*\n`;
@@ -80,7 +80,7 @@ const menuStyles = [
     },
     {
         render({ _title, info, categories, prefix }) {
-            let t = `✦═══ *MEGA MENU* ═══✦\n`;
+            let t = `✦═══ *MADDIX MENU* ═══✦\n`;
             t += `║➩ *Bot: ${info.bot}*\n`;
             t += `║➩ *Prefixes: ${info.prefix}*\n`;
             t += `║➩ *Plugins: ${info.total}*\n`;
@@ -97,7 +97,7 @@ const menuStyles = [
     },
     {
         render({ _title, info, categories, prefix }) {
-            let t = `❀━━━ *MEGA MENU* ━━━❀\n`;
+            let t = `❀━━━ *MADDIX MENU* ━━━❀\n`;
             t += `┃☞ *Bot: ${info.bot}*\n`;
             t += `┃☞ *Prefixes: ${info.prefix}*\n`;
             t += `┃☞ *Plugins: ${info.total}*\n`;
@@ -114,7 +114,7 @@ const menuStyles = [
     },
     {
         render({ _title, info, categories, prefix }) {
-            let t = `◆━━━ *MEGA MENU* ━━━◆\n`;
+            let t = `◆━━━ *MADDIX MENU* ━━━◆\n`;
             t += `┃ ¤ *Bot: ${info.bot}*\n`;
             t += `┃ ¤ *Prefixes: ${info.prefix}*\n`;
             t += `┃ ¤ *Plugins: ${info.total}*\n`;
@@ -131,7 +131,7 @@ const menuStyles = [
     },
     {
         render({ _title, info, categories, prefix }) {
-            let t = `╭───⬣ *MEGA MENU* ──⬣\n`;
+            let t = `╭───⬣ *MADDIX MENU* ──⬣\n`;
             t += ` | ● *Bot: ${info.bot}*\n`;
             t += ` | ● *Prefixes: ${info.prefix}*\n`;
             t += ` | ● *Plugins: ${info.total}*\n`;
@@ -217,15 +217,15 @@ export default {
 };
 /*****************************************************************************
  *                                                                           *
- *                     Developed By Qasim Ali                                *
+ *                     Developed By maddix pro                                *
  *                                                                           *
- *  🌐  GitHub   : https://github.com/GlobalTechInfo                         *
- *  ▶️  YouTube  : https://youtube.com/@GlobalTechInfo                       *
- *  💬  WhatsApp : https://whatsapp.com/channel/0029VagJIAr3bbVBCpEkAM07     *
+ *  🌐  GitHub   : https://github.com/maddix123                         *
+ *  ▶️  YouTube  : https://whatsapp.com/channel/YOUR_CHANNEL_ID                       *
+ *  💬  WhatsApp : https://whatsapp.com/channel/YOUR_CHANNEL_ID     *
  *                                                                           *
- *    © 2026 GlobalTechInfo. All rights reserved.                            *
+ *    © 2026 maddix123. All rights reserved.                            *
  *                                                                           *
- *    Description: This file is part of the MEGA-MD Project.                 *
+ *    Description: This file is part of the Maddix Bot Project.                 *
  *                 Unauthorized copying or distribution is prohibited.       *
  *                                                                           *
  *****************************************************************************/

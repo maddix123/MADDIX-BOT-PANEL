@@ -1,8 +1,8 @@
 {
-  "name": "mega-md",
+  "name": "maddix-bot",
   "description": "High performance multi-device WhatsApp bot",
-  "keywords": ["whatsapp-bot", "baileys", "mega-md"],
-  "repository": "https://github.com/GlobalTechInfo/MEGA-MD",
+  "keywords": ["whatsapp-bot", "baileys", "maddix-bot"],
+  "repository": "https://github.com/maddix123/MADDIX-BOT-PANEL",
   "stack": "container",
   "env": {
     "SESSION_ID": {
@@ -33,12 +33,12 @@
     "BOT_NAME": {
       "description": "Your bot name",
       "required": false,
-      "value": "MEGA-MD"
+      "value": "Maddix Bot"
     },
     "BOT_OWNER": {
       "description": "Owner display name",
       "required": false,
-      "value": "GlobalTech"
+      "value": "Maddix"
     },
     "PREFIXES": {
       "description": "Command prefixes separated by comma (e.g. .,!,/)",
@@ -48,7 +48,7 @@
     "PACKNAME": {
       "description": "Sticker pack name",
       "required": false,
-      "value": "MEGA-MD"
+      "value": "Maddix Bot"
     },
     "COMMAND_MODE": {
       "description": "Bot mode: public or private",

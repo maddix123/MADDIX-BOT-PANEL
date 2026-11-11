@@ -5,6 +5,7 @@ import BotInstance from '../models/BotInstance.js';
 import Bot from '../models/Bot.js';
 import Package from '../models/Package.js';
 import BotPricing from '../models/BotPricing.js';
+import Branding from '../models/Branding.js';
 import { stopBot, restartBot } from '../services/botDeploy.js';
 import fs from 'fs';
 import path from 'path';
@@ -13,6 +14,50 @@ import { fileURLToPath } from 'url';
 const router = express.Router();
 const __filename = fileURLToPath(import.meta.url);
 const __dirname = path.dirname(__filename);
+
+
+// ==================== BOT BRANDING (admin-settable) ====================
+// These are injected as env vars into every bot instance on deploy/restart,
+// so the admin controls the bot name, owner and WhatsApp channel from here.
+router.get('/branding', authenticate, requireAdmin, async (req, res) => {
+  try {
+    const branding = await Branding.getBranding();
+    res.json({ branding });
+  } catch (err) {
+    res.status(500).json({ error: 'Failed to load branding' });
+  }
+});
+
+router.put('/branding', authenticate, requireAdmin, async (req, res) => {
+  try {
+    const allowed = ['botName', 'botOwner', 'ownerNumber', 'packname', 'author', 'channelLink', 'groupLink'];
+    const branding = await Branding.getBranding();
+
+    for (const field of allowed) {
+      if (req.body[field] !== undefined) branding[field] = String(req.body[field]).trim();
+    }
+
+    // Light validation: links must be http(s) so they can't inject junk into the UI
+    for (const field of ['channelLink', 'groupLink']) {
+      const v = branding[field];
+      if (v && !/^https?:\/\//i.test(v)) {
+        return res.status(400).json({ error: `${field} must start with http:// or https://` });
+      }
+    }
+    if (branding.ownerNumber && !/^\d{6,15}$/.test(branding.ownerNumber)) {
+      return res.status(400).json({ error: 'ownerNumber must be digits only, with country code' });
+    }
+    if (!branding.botName) return res.status(400).json({ error: 'botName is required' });
+
+    branding.updatedBy = req.user?._id || req.userId;
+    await branding.save();
+
+    res.json({ success: true, branding });
+  } catch (err) {
+    console.error('branding save error:', err);
+    res.status(500).json({ error: 'Failed to save branding' });
+  }
+});
 
 // ==================== STATS ====================
 router.get('/stats', authenticate, requireAdmin, async (req, res) => {

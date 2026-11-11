@@ -94,7 +94,7 @@ export default {
             await img.load(webpBuffer);
             const json = {
                 'sticker-pack-id': crypto.randomBytes(32).toString('hex'),
-                'sticker-pack-name': config.packname || 'MEGA-MD',
+                'sticker-pack-name': config.packname || 'Maddix Bot',
                 'emojis': ['🤖']
             };
             const exifAttr = Buffer.from([0x49, 0x49, 0x2A, 0x00, 0x08, 0x00, 0x00, 0x00, 0x01, 0x00, 0x41, 0x57, 0x07, 0x00, 0x00, 0x00, 0x00, 0x00, 0x16, 0x00, 0x00, 0x00]);
@@ -116,7 +116,7 @@ export default {
                         await img2.load(smallWebp);
                         const json2 = {
                             'sticker-pack-id': crypto.randomBytes(32).toString('hex'),
-                            'sticker-pack-name': config.packname || 'MEGA-MD',
+                            'sticker-pack-name': config.packname || 'Maddix Bot',
                             'emojis': ['🤖']
                         };
                         const exifAttr2 = Buffer.from([0x49, 0x49, 0x2A, 0x00, 0x08, 0x00, 0x00, 0x00, 0x01, 0x00, 0x41, 0x57, 0x07, 0x00, 0x00, 0x00, 0x00, 0x00, 0x16, 0x00, 0x00, 0x00]);

@@ -35,7 +35,7 @@ export default {
             fs.writeFileSync(grayFile, res.data);
             await sock.sendMessage(chatId, {
                 image: { url: grayFile },
-                caption: `🖤 *Grayscale Image*\n\nProcessed by: MEGA-MD`
+                caption: `🖤 *Grayscale Image*\n\nProcessed by: Maddix Bot`
             }, { quoted: message });
             fs.unlinkSync(grayFile);
         }

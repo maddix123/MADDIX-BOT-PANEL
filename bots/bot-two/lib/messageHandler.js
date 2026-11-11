@@ -265,7 +265,7 @@ async function handleMessages(sock, messageUpdate) {
             printLog('info', `Button response: ${buttonId}`);
             if (buttonId === 'channel') {
                 await sock.sendMessage(chatId, {
-                    text: '*Join our Channel:*\n[https://whatsapp.com/channel/0029VagJIAr3bbVBCpEkAM07](https://whatsapp.com/channel/0029VagJIAr3bbVBCpEkAM07)'
+                    text: '*Join our Channel:*\n[https://whatsapp.com/channel/YOUR_CHANNEL_ID](https://whatsapp.com/channel/YOUR_CHANNEL_ID)'
                 }, { quoted: message });
                 return;
             }
@@ -276,7 +276,7 @@ async function handleMessages(sock, messageUpdate) {
             }
             else if (buttonId === 'support') {
                 await sock.sendMessage(chatId, {
-                    text: `*Support*\n\nhttps://whatsapp.com/channel/0029VagJIAr3bbVBCpEkAM07`
+                    text: `*Support*\n\nhttps://whatsapp.com/channel/YOUR_CHANNEL_ID`
                 }, { quoted: message });
                 return;
             }

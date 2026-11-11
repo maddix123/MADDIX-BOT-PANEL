@@ -2,10 +2,10 @@ import express from 'express';
 import { createServer } from 'http';
 import config from '../config.js';
 const packageInfo = {
-    name: config.botName || 'MEGA-MD',
+    name: config.botName || 'Maddix Bot',
     version: config.version || '6.0.0',
     description: config.description || 'WhatsApp Bot',
-    author: config.author || 'GlobalTechInfo'
+    author: config.author || 'maddix123'
 };
 const app = express();
 const server = createServer(app);
@@ -66,7 +66,7 @@ app.get('/', (req, res) => {
                 <div class="item"><span class="label">Uptime</span><span class="val">${uptimeString}</span></div>
             </div>
 
-            <footer>POWERED BY GLOBALTECHINFO</footer>
+            <footer>POWERED BY MADDIX BOT</footer>
         </div>
     </body>
     </html>
