@@ -3,6 +3,7 @@ import fs from 'fs';
 import path from 'path';
 import { fileURLToPath } from 'url';
 import Branding from '../models/Branding.js';
+import BotInstance from '../models/BotInstance.js';
 
 const __filename = fileURLToPath(import.meta.url);
 const __dirname = path.dirname(__filename);
@@ -299,7 +300,10 @@ async function handleOutput(botInstance, output, level, io) {
     }
     botInstance.pairingCode = code;
     botInstance.status = 'waiting_for_pairing';
-    await botInstance.save();
+    await BotInstance.updateOne(
+      { _id: botInstance._id },
+      { $set: { pairingCode: code, status: 'waiting_for_pairing' } }
+    ).catch(() => {});
     io.to(`user:${botInstance.user}`).emit('bot:pairing-code', { instanceId: botInstance.instanceId, code });
     await botInstance.addLog('info', `✅ Pairing code from WhatsApp: ${code}`);
     console.log(`[LIVE] ${botInstance.instanceId} => ${code}`);

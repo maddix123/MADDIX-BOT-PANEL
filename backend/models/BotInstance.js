@@ -16,21 +16,38 @@ const botInstanceSchema = new mongoose.Schema({
   expiresAt: { type: Date, default: () => new Date(Date.now() + 30 * 24 * 60 * 60 * 1000) }
 }, { timestamps: true });
 
+// ---------------------------------------------------------------------------
+// IMPORTANT: these used to call this.save() on every bot stdout chunk. A bot
+// prints many chunks per second, so several save() calls for the SAME document
+// raced each other and mongoose threw:
+//     ParallelSaveError: Can't save() the same doc multiple times in parallel
+// which silently dropped log lines and status updates (and spammed the panel log).
+//
+// Writes now go through atomic updateOne() calls instead: no document-level
+// contention, and the in-memory object is kept in sync for callers that read it.
+// ---------------------------------------------------------------------------
 botInstanceSchema.methods.addLog = async function(level, message) {
-  this.logs.push({ level, message, timestamp: new Date() });
+  const entry = { level, message, timestamp: new Date() };
+  this.logs.push(entry);
   if (this.logs.length > 100) this.logs = this.logs.slice(-100);
-  await this.save();
+  await this.constructor.updateOne(
+    { _id: this._id },
+    { $push: { logs: { $each: [entry], $slice: -100 } } }
+  ).catch(() => {});
 };
 
 botInstanceSchema.methods.markConnected = async function(phone) {
   this.status = 'connected';
-  this.phoneNumber = phone || this.phoneNumber;
-  await this.save();
+  if (phone) this.phoneNumber = phone;
+  await this.constructor.updateOne(
+    { _id: this._id },
+    { $set: { status: 'connected', ...(phone ? { phoneNumber: phone } : {}) } }
+  ).catch(() => {});
 };
 
 botInstanceSchema.methods.markDisconnected = async function() {
   this.status = 'disconnected';
-  await this.save();
+  await this.constructor.updateOne({ _id: this._id }, { $set: { status: 'disconnected' } }).catch(() => {});
 };
 
 export default mongoose.model('BotInstance', botInstanceSchema);
