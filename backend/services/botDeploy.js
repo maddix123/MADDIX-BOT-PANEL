@@ -271,18 +271,24 @@ async function handleOutput(botInstance, output, level, io) {
   // PAIRING CODE FROM WHATSAPP: XXXX-XXXX
   // Raw: XXXXXXXX
   // Also legacy 6-8 digit
+  //
+  // IMPORTANT: only look for a code when the bot is NOT connected. The loose
+  // patterns below (\b[A-Z0-9]{4}-[A-Z0-9]{4}\b) match ordinary text — a date, a
+  // session filename, "TLW-2026" — and used to `return` early, which
+  //   * silently DROPPED the log line, and
+  //   * flipped a healthy connected bot back to 'waiting_for_pairing'.
+  // Once connected, pairing detection is pointless anyway.
   let code = null;
-  
+
   const patterns = [
     /PAIRING CODE FROM WHATSAPP:\s*([A-Z0-9]{4}-[A-Z0-9]{4})/i,
     /Raw:\s*([A-Z0-9]{8})/i,
     /PAIRING_CODE[:\s]+([A-Z0-9\-]{8,9})/i,
-    /\b([A-Z0-9]{4}-[A-Z0-9]{4})\b/,
-    /\b([A-Z0-9]{8})\b/,
     /code[:\s]*([0-9]{6,8})/i
   ];
   
-  for (const re of patterns) {
+  const codePatterns = botInstance.status === 'connected' ? [] : patterns;
+  for (const re of codePatterns) {
     const m = output.match(re);
     if (m && m[1]) {
       code = m[1].toUpperCase().replace(/\s/g, '');
