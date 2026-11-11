@@ -77,11 +77,22 @@ function main() {
     return write({
       ok: true,
       reason: 'ok',
+      fallbackOk: true,
       title: stdout.split('\n').filter(Boolean).pop(),
       checkedAt: new Date().toISOString(),
       ms: took
     });
   }
+
+  // Is the cookie-free fallback alive? (SoundCloud needs no session, so this is a
+  // good proxy for "customers still get their song even with dead cookies".)
+  let fallbackOk = false;
+  try {
+    const fb = spawnSync(BIN, ['-q', '--no-warnings', '--no-playlist', '--no-progress',
+      '--no-cache-dir', '--simulate', '--print', '%(title)s', 'scsearch1:test'],
+      { timeout: 60000, encoding: 'utf8' });
+    fallbackOk = fb.status === 0 && !!(fb.stdout || '').trim();
+  } catch (_) {}
 
   let reason = 'error';
   if (/Sign in to confirm|not a bot/i.test(stderr)) reason = 'cookies_expired';
@@ -91,6 +102,7 @@ function main() {
 
   return write({
     ok: false,
+    fallbackOk,
     reason,
     detail: (stderr.split('\n').filter(Boolean).pop() || '').slice(0, 300),
     hasCookies: fs.existsSync(MASTER),

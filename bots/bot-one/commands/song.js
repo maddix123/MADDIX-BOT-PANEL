@@ -137,101 +137,36 @@ async function songCommand(sock, chatId, message) {
 		}
 		
 		
-		// List of API methods to try
-		const apiMethods = [
-			{ name: 'EliteProTech', method: () => getEliteProTechDownloadByUrl(video.url) },
-			{ name: 'Yupra', method: () => getYupraDownloadByUrl(video.url) },
-			{ name: 'Okatsu', method: () => getOkatsuDownloadByUrl(video.url) }
-		];
-		
-		// Try each API until we successfully download audio
-		for (const apiMethod of (downloadSuccess ? [] : apiMethods)) {
+		// ---- Fallbacks that never expire ----
+		// YouTube is the only source that needs cookies. When it refuses (dead
+		// cookies, blocked IP), SoundCloud and Audius have no session to expire, so
+		// .song keeps working no matter what YouTube decides.
+		let usedFallback = '';
+		if (!downloadSuccess || !audioBuffer) {
+			const q = video.title || video.artist || text;
 			try {
-				audioData = await apiMethod.method();
-				const audioUrl = audioData.download || audioData.dl || audioData.url;
-				
-				if (!audioUrl) {
-					console.log(`${apiMethod.name} returned no download URL, trying next API...`);
-					continue; // Try next API
-				}
-				
-				// Try to download the audio file - arraybuffer first
-				try {
-					const audioResponse = await axios.get(audioUrl, {
-						responseType: 'arraybuffer',
-						timeout: 90000,
-						maxContentLength: Infinity,
-						maxBodyLength: Infinity,
-						decompress: true,
-						validateStatus: s => s >= 200 && s < 400,
-						headers: {
-							'User-Agent': 'Mozilla/5.0 (Windows NT 10.0; Win64; x64) AppleWebKit/537.36 (KHTML, like Gecko) Chrome/120.0.0.0 Safari/537.36',
-							'Accept': '*/*',
-							'Accept-Encoding': 'identity'
-						}
-					});
-					audioBuffer = Buffer.from(audioResponse.data);
-					
-					// Validate buffer
-					if (audioBuffer && audioBuffer.length > 0) {
-						downloadSuccess = true;
-						break; // Success! Exit the loop
-					}
-				} catch (downloadErr) {
-					// Check if it's a 451 error or other client/server error
-					const statusCode = downloadErr.response?.status || downloadErr.status;
-					if (statusCode === 451) {
-						console.log(`Download blocked (451) from ${apiMethod.name}, trying next API...`);
-						continue; // Try next API
-					}
-					
-					// Try stream mode as fallback for this URL
-					try {
-						const audioResponse = await axios.get(audioUrl, {
-							responseType: 'stream',
-							timeout: 90000,
-							maxContentLength: Infinity,
-							maxBodyLength: Infinity,
-							validateStatus: s => s >= 200 && s < 400,
-							headers: {
-								'User-Agent': 'Mozilla/5.0 (Windows NT 10.0; Win64; x64) AppleWebKit/537.36 (KHTML, like Gecko) Chrome/120.0.0.0 Safari/537.36',
-								'Accept': '*/*',
-								'Accept-Encoding': 'identity'
-							}
-						});
-						const chunks = [];
-						await new Promise((resolve, reject) => {
-							audioResponse.data.on('data', c => chunks.push(c));
-							audioResponse.data.on('end', resolve);
-							audioResponse.data.on('error', reject);
-						});
-						audioBuffer = Buffer.concat(chunks);
-						
-						if (audioBuffer && audioBuffer.length > 0) {
-							downloadSuccess = true;
-							break; // Success! Exit the loop
-						}
-					} catch (streamErr) {
-						// Stream mode also failed, try next API
-						const streamStatusCode = streamErr.response?.status || streamErr.status;
-						if (streamStatusCode === 451) {
-							console.log(`Stream download blocked (451) from ${apiMethod.name}, trying next API...`);
-						} else {
-							console.log(`Stream download failed from ${apiMethod.name}:`, streamErr.message);
-						}
-						continue; // Try next API
-					}
-				}
-			} catch (apiErr) {
-				// API call failed, try next API
-				console.log(`${apiMethod.name} API failed:`, apiErr.message);
-				continue;
+				const fb = await ytdlp.fallbackAudio(q, { log: console.log });
+				audioBuffer = fb.buffer;
+				audioData = { title: fb.title };
+				downloadSuccess = true;
+				usedFallback = fb.source;
+				console.log(`[SONG] served by fallback ${fb.source}: ${fb.title} (${fb.size} bytes)`);
+			} catch (fbErr) {
+				console.log('[SONG] all cookie-free fallbacks failed:', fbErr.message);
 			}
 		}
-		
-		// If all APIs failed, throw error
+
+		// If every source failed, throw
 		if (!downloadSuccess || !audioBuffer) {
 			throw new Error('All download sources failed. The content may be unavailable or blocked in your region.');
+		}
+
+		if (usedFallback) {
+			try {
+				await sock.sendMessage(chatId, {
+					text: `ℹ️ YouTube is not serving this server right now, so this was downloaded from *${usedFallback}*.`
+				}, { quoted: message });
+			} catch (_) { /* cosmetic */ }
 		}
 
 		// Validate buffer

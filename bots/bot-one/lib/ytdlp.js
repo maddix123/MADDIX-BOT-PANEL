@@ -302,6 +302,7 @@ async function downloadAudio(url, opts = {}) {
           ({ stdout } = await run(audioArgs(['-f', 'bestaudio/best']), timeoutMs, log));
         }
       } finally {
+        mergeJar(jar.src, jar.jar);
         dropJar(jar.jar);
       }
 
@@ -345,6 +346,7 @@ async function downloadVideo(url, opts = {}) {
           ({ stdout } = await run(videoArgs([]), timeoutMs, log));
         }
       } finally {
+        mergeJar(jar.src, jar.jar);
         dropJar(jar.jar);
       }
 
@@ -369,4 +371,165 @@ async function available() {
   }
 }
 
-module.exports = { downloadAudio, downloadVideo, available, cookiesStatus, findCookieFile, makeJarCopy, BIN };
+// ======================================================================
+// Cookie jar maintenance
+// ======================================================================
+
+function parseJar(text) {
+  const map = new Map();
+  for (const line of String(text || '').split('\n')) {
+    if (!line || line[0] === '#' || !line.includes('\t')) continue;
+    const f = line.split('\t');
+    if (f.length < 7) continue;
+    map.set(`${f[0]}|${f[2]}|${f[5]}`, { expiry: f[4], value: f[6] });
+  }
+  return map;
+}
+
+/**
+ * Google rotates the `__Secure-*PSIDTS` cookies constantly. If we throw those
+ * rotations away the session eventually rots; if we naively overwrite the file
+ * (what yt-dlp does) we lose the login cookies entirely — that was the bug.
+ *
+ * So: UPDATE ONLY. Cookies that already exist in the master get their value /
+ * expiry refreshed from the run's jar. Nothing is ever added or removed, so the
+ * master can only get fresher, never smaller.
+ */
+function mergeJar(masterPath, jarPath) {
+  try {
+    if (!masterPath || !jarPath) return 0;
+    if (!fs.existsSync(masterPath) || !fs.existsSync(jarPath)) return 0;
+    const jarMap = parseJar(fs.readFileSync(jarPath, 'utf8'));
+    if (!jarMap.size) return 0;
+    const masterTxt = fs.readFileSync(masterPath, 'utf8');
+    let updated = 0;
+    const out = masterTxt.split('\n').map((line) => {
+      if (!line || line[0] === '#' || !line.includes('\t')) return line;
+      const f = line.split('\t');
+      if (f.length < 7) return line;
+      const fresh = jarMap.get(`${f[0]}|${f[2]}|${f[5]}`);
+      if (fresh && fresh.value && fresh.value !== f[6]) {
+        updated++;
+        f[6] = fresh.value;
+        if (fresh.expiry) f[4] = fresh.expiry;
+        return f.join('\t');
+      }
+      return line;
+    });
+    if (updated) {
+      const tmp = masterPath + '.tmp';
+      fs.writeFileSync(tmp, out.join('\n'), { mode: 0o600 });
+      fs.chmodSync(tmp, 0o600);
+      fs.renameSync(tmp, masterPath);   // atomic: a reader never sees half a file
+    }
+    return updated;
+  } catch (_) {
+    return 0;
+  }
+}
+
+// ======================================================================
+// Cookie-free fallbacks — these have NO session to expire
+// ======================================================================
+
+/** Download audio from a yt-dlp "search:" target (SoundCloud etc). */
+async function searchAudio(target, sourceName, opts = {}) {
+  const { log = () => {}, timeoutMs = 180000, extra = [] } = opts;
+  return withSlot(async () => {
+    const dir = fs.mkdtempSync(path.join(os.tmpdir(), 'maddix-fb-'));
+    try {
+      const { stdout } = await run([
+        ...baseArgs(),
+        '--print', '%(title)s',
+        ...extra,
+        '-x', '--audio-format', 'mp3', '--audio-quality', '5',
+        '-o', path.join(dir, 'audio.%(ext)s'),
+        target
+      ], timeoutMs, log);
+      const title = stdout.split('\n').map((s) => s.trim()).filter(Boolean).pop() || '';
+      const out = readAndClean(dir);
+      log(`[fallback] ${sourceName} ok: ${out.size} bytes — ${title}`);
+      return { buffer: out.buffer, ext: out.ext, size: out.size, title, source: sourceName };
+    } catch (err) {
+      try { fs.rmSync(dir, { recursive: true, force: true }); } catch (_) {}
+      throw err;
+    }
+  });
+}
+
+/** Audius: free public API, no account, no cookies, full-length tracks. */
+async function audiusAudio(query, opts = {}) {
+  const { log = () => {} } = opts;
+  const APP = 'MADDIXBOT';
+  const ctl = (ms) => {
+    const c = new AbortController();
+    setTimeout(() => c.abort(), ms).unref?.();
+    return c.signal;
+  };
+
+  const hostsRes = await fetch('https://api.audius.co', { signal: ctl(15000) });
+  const hosts = (await hostsRes.json()).data || [];
+  let lastErr;
+  for (const host of hosts.slice(0, 3)) {
+    try {
+      const sres = await fetch(
+        `${host}/v1/tracks/search?query=${encodeURIComponent(query)}&app_name=${APP}`,
+        { signal: ctl(20000) }
+      );
+      const tracks = (await sres.json()).data || [];
+      const usable = tracks.filter((t) => t && t.is_streamable && !t.is_delete).slice(0, 4);
+      if (!usable.length) continue;
+      // prefer a full-length result over a 30-second snippet
+      usable.sort((a, b) => (b.duration || 0) - (a.duration || 0));
+      const track = usable[0];
+      const buf = await withSlot(async () => {
+        const r = await fetch(`${host}/v1/tracks/${track.id}/stream?app_name=${APP}`, { signal: ctl(120000) });
+        if (!r.ok) throw new Error(`stream HTTP ${r.status}`);
+        return Buffer.from(await r.arrayBuffer());
+      });
+      if (!buf || buf.length < 20000) throw new Error('stream too small');
+      log(`[fallback] audius ok: ${buf.length} bytes — ${track.title}`);
+      return {
+        buffer: buf,
+        ext: 'mp3',
+        size: buf.length,
+        title: `${track.title} — ${track.user?.name || 'Audius'}`,
+        source: 'Audius'
+      };
+    } catch (err) {
+      lastErr = err;
+    }
+  }
+  throw lastErr || new Error('audius returned nothing');
+}
+
+/**
+ * Try to get a song from sources that never need cookies.
+ * Used when YouTube refuses (dead cookies, IP block).
+ */
+async function fallbackAudio(query, opts = {}) {
+  const { log = () => {} } = opts;
+  const q = String(query || '').trim();
+  if (!q) throw new Error('no query for fallback');
+  const attempts = [
+    ['SoundCloud', () => searchAudio(`scsearch10:${q}`, 'SoundCloud', { ...opts, extra: ['--match-filter', 'duration > 60'] })],
+    ['SoundCloud', () => searchAudio(`scsearch1:${q}`, 'SoundCloud', opts)],
+    ['Audius', () => audiusAudio(q, opts)]
+  ];
+  let lastErr;
+  for (const [name, fn] of attempts) {
+    try {
+      const res = await fn();
+      if (res && res.buffer && res.buffer.length) return res;
+    } catch (err) {
+      lastErr = err;
+      log(`[fallback] ${name} failed: ${err.message}`);
+    }
+  }
+  throw lastErr || new Error('all cookie-free fallbacks failed');
+}
+
+module.exports = {
+  downloadAudio, downloadVideo, available, cookiesStatus,
+  findCookieFile, makeJarCopy, mergeJar, fallbackAudio, searchAudio, audiusAudio, BIN
+};

@@ -493,7 +493,7 @@ function renderDownloadHealth(h) {
   if (!h) { el.textContent = 'Downloader: not checked yet'; return; }
   const when = h.checkedAt ? new Date(h.checkedAt).toLocaleString() : '?';
   if (h.ok) {
-    el.innerHTML = `Downloader: <span style="color:#7ee2a8;">working</span> (checked ${when})`;
+    el.innerHTML = `YouTube: <span style="color:#7ee2a8;">working</span> (checked ${when})`;
   } else {
     const why = {
       cookies_expired: 'cookies expired — export a fresh cookies.txt',
@@ -501,7 +501,10 @@ function renderDownloadHealth(h) {
       no_formats: 'no downloadable stream served',
       test_video_unavailable: 'test video unavailable'
     }[h.reason] || h.reason || 'failed';
-    el.innerHTML = `Downloader: <span style="color:#ffb4a2;">not working</span> — ${why} (checked ${when})`;
+    const fb = h.fallbackOk
+      ? ' <span style="color:#7ee2a8;">/ fallback OK</span>'
+      : ' <span style="color:#ffb4a2;">/ fallback also down</span>';
+    el.innerHTML = `YouTube: <span style="color:#ffb4a2;">not working</span> — ${why}${fb} (checked ${when})`;
   }
 }
 
