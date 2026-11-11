@@ -63,6 +63,7 @@ async function getOkatsuVideoByUrl(youtubeUrl) {
 
 async function videoCommand(sock, chatId, message) {
     let needsCookies = false;
+    let failReason = '';
     try {
         const text = message.message?.conversation || message.message?.extendedTextMessage?.text;
         const searchQuery = text.split(' ').slice(1).join(' ').trim();
@@ -126,6 +127,7 @@ async function videoCommand(sock, chatId, message) {
             console.log(`[VIDEO] yt-dlp ok (${local.size} bytes, ${local.ext})`);
         } catch (localErr) {
             needsCookies = !!localErr.needsCookies;
+            failReason = localErr.reason || '';
             console.log('[VIDEO] yt-dlp failed, falling back to public APIs:', localErr.message);
         }
         
@@ -177,6 +179,12 @@ async function videoCommand(sock, chatId, message) {
         let errorMessage = '❌ Could not download that video. Please try again in a moment.';
         if (needsCookies) {
             errorMessage = '❌ YouTube is blocking downloads from this server. The admin needs to add YouTube cookies in the panel (Bot Branding → YouTube cookies).';
+        } else if (failReason === 'botCheck' || failReason === 'forbidden') {
+            errorMessage = '❌ YouTube rejected the saved cookies (they expire). Admin: re-export cookies.txt and save it again in Bot Branding.';
+        } else if (failReason === 'noFormats') {
+            errorMessage = '❌ YouTube is not serving a downloadable stream for this video. Try another link.';
+        } else if (failReason === 'unavailable') {
+            errorMessage = '❌ That video is unavailable: private, removed, age-restricted or members-only.';
         } else if (error.response?.status === 451 || error.status === 451) {
             errorMessage = '❌ That video is not available from our side. Try another one.';
         } else if (error.message && /WhatsApp limit|64MB/i.test(error.message)) {

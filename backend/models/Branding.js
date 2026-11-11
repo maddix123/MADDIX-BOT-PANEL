@@ -33,6 +33,9 @@ const brandingSchema = new mongoose.Schema({
   // bot at anything (YouTube, Telegram, TikTok, a website), not just YouTube.
   promoLabel: { type: String, default: 'YouTube', trim: true },
   promoIcon: { type: String, default: '▶️', trim: true },
+  // Send text replies as a card with two buttons (View Channel + promo link)
+  // instead of only the channel CTA. Admin can switch it off from the panel.
+  promoAsButton: { type: Boolean, default: true },
   promoUrl: { type: String, default: 'https://www.youtube.com/@SingAgainABC', trim: true },
   groupLink: {
     type: String,

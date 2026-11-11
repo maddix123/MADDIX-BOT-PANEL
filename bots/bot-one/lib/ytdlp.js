@@ -16,7 +16,19 @@ const fs = require('fs');
 const os = require('os');
 const path = require('path');
 
-const BIN = process.env.YTDLP_PATH || 'yt-dlp';
+/**
+ * Prefer the wrapper that bolts on everything YouTube now demands (PO tokens via
+ * bgutil, deno for signature/n-challenge, remote EJS solver). Falls back to a
+ * plain yt-dlp if the wrapper isn't there.
+ */
+function resolveBin() {
+  if (process.env.YTDLP_PATH) return process.env.YTDLP_PATH;
+  for (const c of ['/usr/local/bin/yt-dlp-pot', '/usr/local/bin/yt-dlp']) {
+    try { if (fs.existsSync(c)) return c; } catch (_) {}
+  }
+  return 'yt-dlp';
+}
+const BIN = resolveBin();
 const FFMPEG = process.env.FFMPEG_PATH || 'ffmpeg';
 
 /**
@@ -118,10 +130,22 @@ function run(args, timeoutMs, log = () => {}) {
       const lastErr = stderr.split('\n').filter(Boolean).slice(-2).join(' | ');
       log(`[yt-dlp] exit ${code}: ${lastErr}`);
       const e = new Error(`yt-dlp failed (exit ${code}): ${lastErr || 'no stderr'}`);
-      // YouTube's "are you a robot" gate: fixable by the admin (cookies), so it
-      // deserves its own message instead of a generic "source is down".
-      e.botCheck = /Sign in to confirm|not a bot|HTTP Error 403/i.test(stderr);
-      e.needsCookies = e.botCheck && !cookieArgs().file;
+      // Classify the failure so the caller can say something useful.
+      if (/Sign in to confirm|not a bot/i.test(stderr)) {
+        e.reason = 'botCheck';
+        e.botCheck = true;
+        e.needsCookies = !cookieArgs().file;
+      } else if (/Requested format is not available|no video formats found|SABR/i.test(stderr)) {
+        e.reason = 'noFormats';
+      } else if (/Private video|Video unavailable|removed by the uploader|age-restricted|members-only/i.test(stderr)) {
+        e.reason = 'unavailable';
+      } else if (/HTTP Error 403/i.test(stderr)) {
+        e.reason = 'forbidden';
+        e.botCheck = true;
+        e.needsCookies = !cookieArgs().file;
+      } else {
+        e.reason = 'other';
+      }
       reject(e);
     });
   });

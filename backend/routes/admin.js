@@ -50,6 +50,10 @@ router.put('/branding', authenticate, requireAdmin, async (req, res) => {
     for (const field of allowed) {
       if (req.body[field] !== undefined) branding[field] = String(req.body[field]).trim();
     }
+    // booleans must not go through String().trim() ('false' would become truthy)
+    if (req.body.promoAsButton !== undefined) {
+      branding.promoAsButton = req.body.promoAsButton === true || req.body.promoAsButton === 'true';
+    }
 
     // ---- YouTube cookies for .song / .video (optional, admin supplied) ----
     if (typeof req.body.youtubeCookies === 'string' && req.body.youtubeCookies.trim()) {

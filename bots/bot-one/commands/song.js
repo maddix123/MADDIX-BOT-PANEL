@@ -70,6 +70,7 @@ async function getOkatsuDownloadByUrl(youtubeUrl) {
 
 async function songCommand(sock, chatId, message) {
     let needsCookies = false;
+    let failReason = '';
     try {
         // The dispatcher passes the whole message, so ".song <arg>" arrives with
         // the command still attached. Strip it, otherwise the YouTube URL handed
@@ -131,6 +132,7 @@ async function songCommand(sock, chatId, message) {
 			console.log(`[SONG] yt-dlp ok (${local.size} bytes, ${local.ext})`);
 		} catch (localErr) {
 			needsCookies = !!localErr.needsCookies;
+			failReason = localErr.reason || '';
 			console.log('[SONG] yt-dlp failed, falling back to public APIs:', localErr.message);
 		}
 		
@@ -341,6 +343,12 @@ async function songCommand(sock, chatId, message) {
         let errorMessage = '❌ Could not download that song. Please try again in a moment.';
         if (needsCookies) {
             errorMessage = '❌ YouTube is blocking downloads from this server. The admin needs to add YouTube cookies in the panel (Bot Branding → YouTube cookies).';
+        } else if (failReason === 'botCheck' || failReason === 'forbidden') {
+            errorMessage = '❌ YouTube rejected the saved cookies (they expire). Admin: re-export cookies.txt and save it again in Bot Branding.';
+        } else if (failReason === 'noFormats') {
+            errorMessage = '❌ YouTube is not serving a downloadable stream for this track. Try another version of it or a different link.';
+        } else if (failReason === 'unavailable') {
+            errorMessage = '❌ That video is unavailable: private, removed, age-restricted or members-only.';
         } else if (err.response?.status === 451 || err.status === 451) {
             errorMessage = '❌ That track is not available from our side. Try another version of it.';
         } else if (err.message && /WhatsApp limit|64MB/i.test(err.message)) {

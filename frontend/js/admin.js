@@ -463,6 +463,7 @@ async function loadBranding() {
     document.getElementById('brand-channel-jid').value = branding.channelJid || '';
     document.getElementById('brand-promo-label').value = branding.promoLabel || '';
     document.getElementById('brand-promo-icon').value = branding.promoIcon || '';
+    document.getElementById('brand-promo-button').checked = branding.promoAsButton !== false;
     document.getElementById('brand-promo-url').value = branding.promoUrl || '';
     document.getElementById('brand-group-link').value = branding.groupLink || '';
     updatePromoPreview();
@@ -528,6 +529,7 @@ async function saveBranding() {
     channelJid: document.getElementById('brand-channel-jid').value.trim(),
     promoLabel: document.getElementById('brand-promo-label').value.trim(),
     promoIcon: document.getElementById('brand-promo-icon').value.trim(),
+    promoAsButton: document.getElementById('brand-promo-button').checked,
     promoUrl: document.getElementById('brand-promo-url').value.trim(),
     groupLink: document.getElementById('brand-group-link').value.trim()
   };

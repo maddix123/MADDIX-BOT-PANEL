@@ -17,6 +17,7 @@
 const fs = require('fs');
 const path = require('path');
 const { getBranding } = require('./liveBranding');
+const { buildPromoButtons, sendTextWithButtons } = require('./promoButton');
 
 const CACHE_FILE = path.join(__dirname, '..', '.channel_jid');
 let resolvedJid = null;
@@ -69,41 +70,49 @@ async function resolveChannelJid(sock, link, log = console.log) {
  * own presence/status broadcasts where the CTA makes no sense.
  */
 function attachChannelCta(sock, opts = {}) {
-  const { botName = 'Maddix Bot', channelLink = '', promoLabel: promoLabelArg = '', promoIcon: promoIconArg = '', promoUrl: promoUrlArg = '' } = opts;
+  const {
+    botName = 'Maddix Bot',
+    channelLink: channelLinkArg = '',
+    promoLabel: promoLabelArg = '',
+    promoIcon: promoIconArg = '',
+    promoUrl: promoUrlArg = ''
+  } = opts;
   if (sock.__channelCtaAttached) return;
   sock.__channelCtaAttached = true;
 
   const original = sock.sendMessage.bind(sock);
+  const log = opts.log || console.log;
 
   sock.sendMessage = async (jid, content, options = {}) => {
+    let promoLine = '';
+    let promoUrl = '';
+    let promoLabel = '';
+
     try {
-      // ---- 1. promo link (YouTube etc.) appended to the message body ----
+      // ---- 1. promo link (YouTube, Telegram, a website…) in the message body ----
       // The "View Channel" CTA can only open a WhatsApp channel, so an external
-      // link has to live in the text itself to be tappable.
-      try {
-        const _live = getBranding();
-        // Both the label and the icon are admin-editable, so the promo line can
-        // advertise anything — YouTube today, Telegram or a website tomorrow.
-        // Once the shared branding file has been read it is authoritative: a
-        // deliberately blank icon or URL must beat the attach-time values
-        // (that is how the admin switches the promo line off).
-        const live = !!_live._loaded;
-        const promoUrl = live ? (_live.promoUrl || '') : (promoUrlArg || '');
-        const promoLabel = live ? (_live.promoLabel || '') : (promoLabelArg || '');
-        const promoIcon = live
-          ? (_live.promoIcon || '')
-          : (promoIconArg !== '' ? promoIconArg : '\u25b6\ufe0f');
-        if (promoUrl && content && typeof content === 'object' && !Array.isArray(content)) {
-          const label = promoLabel || 'Link';
-          const icon = String(promoIcon || '').trim();
-          const line = `${icon ? icon + ' ' : ''}${label}: ${promoUrl}`;
-          if (typeof content.text === 'string' && !content.text.includes(promoUrl)) {
-            content.text = `${content.text}\n\n${line}`;
-          } else if (typeof content.caption === 'string' && !content.caption.includes(promoUrl)) {
-            content.caption = `${content.caption}\n\n${line}`;
-          }
+      // link also lives in the text/caption to stay tappable even if buttons fail.
+      const _live = getBranding();
+      // Once the shared branding file has been read it is authoritative: a
+      // deliberately blank icon or URL must beat the attach-time values
+      // (that is how the admin switches the promo line off).
+      const liveMode = !!_live._loaded;
+      promoUrl = liveMode ? (_live.promoUrl || '') : (promoUrlArg || '');
+      promoLabel = liveMode ? (_live.promoLabel || '') : (promoLabelArg || '');
+      const promoIcon = liveMode
+        ? (_live.promoIcon || '')
+        : (promoIconArg !== '' ? promoIconArg : '\u25b6\ufe0f');
+
+      if (promoUrl && content && typeof content === 'object' && !Array.isArray(content)) {
+        const label = promoLabel || 'Link';
+        const icon = String(promoIcon || '').trim();
+        promoLine = `${icon ? icon + ' ' : ''}${label}: ${promoUrl}`;
+        if (typeof content.text === 'string' && !content.text.includes(promoUrl)) {
+          content.text = `${content.text}\n\n${promoLine}`;
+        } else if (typeof content.caption === 'string' && !content.caption.includes(promoUrl)) {
+          content.caption = `${content.caption}\n\n${promoLine}`;
         }
-      } catch (_) { /* never break a send over a promo link */ }
+      }
 
       // ---- 2. "View Channel" CTA (WhatsApp channel only) ----
       const _lj = getBranding().channelJid;
@@ -116,44 +125,69 @@ function attachChannelCta(sock, opts = {}) {
         const skipJid = !jid || jid === 'status@broadcast' || jid.endsWith('@broadcast');
 
         if (!skip && !skipJid) {
+          const cta = {
+            forwardingScore: 999,
+            isForwarded: true,
+            forwardedNewsletterMessageInfo: {
+              newsletterJid: resolvedJid,
+              newsletterName: botName,
+              serverMessageId: -1
+            }
+          };
           if (Array.isArray(content)) {
-            // album-style sends: tag each item
             for (const item of content) {
               if (item && typeof item === 'object' && !item.contextInfo?.forwardedNewsletterMessageInfo) {
-                item.contextInfo = {
-                  ...(item.contextInfo || {}),
-                  forwardingScore: 999,
-                  isForwarded: true,
-                  forwardedNewsletterMessageInfo: {
-                    newsletterJid: resolvedJid,
-                    newsletterName: botName,
-                    serverMessageId: -1
-                  }
-                };
+                item.contextInfo = { ...(item.contextInfo || {}), ...cta };
               }
             }
           } else if (typeof content === 'object' && !content.contextInfo?.forwardedNewsletterMessageInfo) {
-            content.contextInfo = {
-              ...(content.contextInfo || {}),
-              forwardingScore: 999,
-              isForwarded: true,
-              forwardedNewsletterMessageInfo: {
-                newsletterJid: resolvedJid,
-                newsletterName: botName,
-                serverMessageId: -1
-              }
-            };
+            content.contextInfo = { ...(content.contextInfo || {}), ...cta };
           }
         }
       }
     } catch (_) {
-      /* never let the CTA break a send */
+      /* never let branding break a send */
     }
+
+    // ---- 3. Two-button card for plain text replies ----
+    // WhatsApp allows exactly one forwardedNewsletterMessageInfo CTA per message,
+    // so a SECOND button (the promo link) needs an interactive message.
+    const buttonsWanted = getBranding().promoAsButton !== false;
+    const isPlainText = content && typeof content === 'object' && !Array.isArray(content) &&
+      typeof content.text === 'string' && !content.image && !content.video &&
+      !content.audio && !content.document && !content.sticker && !content.react;
+
+    if (buttonsWanted && isPlainText && promoUrl) {
+      try {
+        const _b = getBranding();
+        const channelForButton = (_b._loaded ? _b.channelLink : channelLinkArg) || channelLinkArg || '';
+        const buttons = buildPromoButtons({
+          channelLink: channelForButton,
+          promoLabel: promoLabel || 'Open link',
+          promoUrl
+        });
+        if (buttons.length) {
+          const bodyText = promoLine
+            ? content.text.replace(`\n\n${promoLine}`, '')
+            : content.text;
+          const sent = await sendTextWithButtons(sock, jid, {
+            text: bodyText,
+            footer: botName,
+            buttons,
+            quoted: options && options.quoted ? options.quoted : null
+          });
+          if (sent) return sent;
+        }
+      } catch (err) {
+        log(`[promo-button] fell back to plain text: ${err.message}`);
+      }
+    }
+
     return original(jid, content, options);
   };
 
   // kick off resolution in the background; patched sends work once it lands
-  resolveChannelJid(sock, channelLink).catch(() => {});
+  resolveChannelJid(sock, channelLinkArg).catch(() => {});
   return sock;
 }
 
