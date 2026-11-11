@@ -19,6 +19,7 @@ const state = {
   promoLabel: '',
   promoIcon: '',
   promoUrl: '',
+  promoLinks: [],          // several links, listed on every reply
   promoAsButton: true,
   songAsDocument: true,
   preferFastSongs: true,
@@ -32,12 +33,45 @@ const state = {
 let timer = null;
 let filePath = '';
 
+/** Keep only renderable links: enabled, with an http(s) URL. */
+function normalisePromoLinks(list) {
+  if (!Array.isArray(list)) return [];
+  return list
+    .filter((l) => l && l.enabled !== false && /^https?:\/\//i.test(String(l.url || '').trim()))
+    .map((l) => ({
+      icon: String(l.icon || '').trim().slice(0, 8),
+      label: String(l.label || '').trim().slice(0, 40),
+      url: String(l.url || '').trim()
+    }))
+    .slice(0, 12);
+}
+
+/** All active promo links, falling back to the legacy single promo fields. */
+function getPromoLinks() {
+  if (state.promoLinks && state.promoLinks.length) return state.promoLinks;
+  return normalisePromoLinks([{ icon: state.promoIcon, label: state.promoLabel, url: state.promoUrl }]);
+}
+
+/** One formatted line per link — exactly what gets appended to a reply. */
+function promoLinkLines() {
+  return getPromoLinks().map(
+    (l) => `${l.icon ? l.icon + ' ' : ''}${l.label || 'Link'}: ${l.url}`
+  );
+}
+
 function apply(obj) {
   if (!obj || typeof obj !== 'object') return false;
   let changed = false;
   for (const key of ['botName', 'botOwner', 'channelLink', 'channelJid', 'promoLabel', 'promoIcon', 'promoUrl', 'groupLink']) {
     if (typeof obj[key] === 'string' && obj[key] !== state[key]) {
       state[key] = obj[key];
+      changed = true;
+    }
+  }
+  if (Array.isArray(obj.promoLinks)) {
+    const next = normalisePromoLinks(obj.promoLinks);
+    if (JSON.stringify(next) !== JSON.stringify(state.promoLinks)) {
+      state.promoLinks = next;
       changed = true;
     }
   }
@@ -66,10 +100,8 @@ function readFile(log = console.log) {
     state._loaded = true;
     const changed = apply(obj);
     if (changed) {
-      const promo = state.promoUrl
-        ? `${state.promoIcon ? state.promoIcon + ' ' : ''}${state.promoLabel || 'Link'}: ${state.promoUrl}`
-        : 'off';
-      log(`[branding] live update applied (promo: ${promo})`);
+      const lines = promoLinkLines();
+      log(`[branding] live update applied (promo: ${lines.length ? lines.length + ' link(s) → ' + lines.join(' | ') : 'off'})`);
     }
     return changed;
   } catch (_) {
@@ -94,4 +126,4 @@ function initLiveBranding(initial = {}, opts = {}) {
 
 function getBranding() { return state; }
 
-export { initLiveBranding, getBranding };
+export { initLiveBranding, getBranding, getPromoLinks, promoLinkLines };

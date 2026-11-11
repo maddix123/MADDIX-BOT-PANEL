@@ -70,6 +70,35 @@ router.put('/branding', authenticate, requireAdmin, async (req, res) => {
       if (req.body[field] !== undefined) branding[field] = String(req.body[field]).trim();
     }
     // booleans must not go through String().trim() ('false' would become truthy)
+    // ---- several promo links, all appended to every reply ----
+    if (Array.isArray(req.body.promoLinks)) {
+      if (req.body.promoLinks.length > 12) {
+        return res.status(400).json({ error: 'Too many promo links (max 12)' });
+      }
+      const cleaned = [];
+      for (const raw of req.body.promoLinks) {
+        if (!raw) continue;
+        const url = String(raw.url || '').trim();
+        const label = String(raw.label || '').trim();
+        const icon = String(raw.icon || '').trim();
+        if (!url) continue; // an empty row is simply ignored
+        if (!/^https?:\/\//i.test(url)) {
+          return res.status(400).json({ error: `Promo link "${label || url}" must start with http:// or https://` });
+        }
+        if (label.length > 40) return res.status(400).json({ error: 'Promo labels must be 40 characters or less' });
+        if (icon.length > 8) return res.status(400).json({ error: 'Promo icons must be 8 characters or less (use an emoji)' });
+        cleaned.push({ icon, label, url, enabled: raw.enabled !== false });
+      }
+      branding.promoLinks = cleaned;
+
+      // keep the legacy single-link fields in step so older bot builds and the
+      // promo-as-button path keep working
+      const first = cleaned.find((l) => l.enabled !== false) || cleaned[0];
+      branding.promoIcon = first ? first.icon : '';
+      branding.promoLabel = first ? first.label : '';
+      branding.promoUrl = first ? first.url : '';
+    }
+
     if (req.body.promoAsButton !== undefined) {
       branding.promoAsButton = req.body.promoAsButton === true || req.body.promoAsButton === 'true';
     }

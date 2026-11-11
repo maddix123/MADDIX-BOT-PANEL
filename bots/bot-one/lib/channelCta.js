@@ -16,7 +16,7 @@
  */
 const fs = require('fs');
 const path = require('path');
-const { getBranding } = require('./liveBranding');
+const { getBranding, getPromoLinks } = require('./liveBranding');
 const { buildPromoButtons, sendTextWithButtons } = require('./promoButton');
 
 const CACHE_FILE = path.join(__dirname, '..', '.channel_jid');
@@ -85,32 +85,50 @@ function attachChannelCta(sock, opts = {}) {
 
   sock.sendMessage = async (jid, content, options = {}) => {
     let promoLine = '';
+    let promoLines = [];
     let promoUrl = '';
     let promoLabel = '';
 
     try {
-      // ---- 1. promo link (YouTube, Telegram, a website…) in the message body ----
-      // The "View Channel" CTA can only open a WhatsApp channel, so an external
-      // link also lives in the text/caption to stay tappable even if buttons fail.
+      // ---- 1. promo links (YouTube, Telegram, TikTok, a website…) in the body ----
+      // The "View Channel" CTA can only open a WhatsApp channel, so external
+      // links also live in the text/caption to stay tappable even if buttons fail.
+      // EVERY enabled link is listed, one per line, in the admin's order.
       const _live = getBranding();
       // Once the shared branding file has been read it is authoritative: a
-      // deliberately blank icon or URL must beat the attach-time values
-      // (that is how the admin switches the promo line off).
+      // deliberately blank link list must beat the attach-time values
+      // (that is how the admin switches the promo block off).
       const liveMode = !!_live._loaded;
-      promoUrl = liveMode ? (_live.promoUrl || '') : (promoUrlArg || '');
-      promoLabel = liveMode ? (_live.promoLabel || '') : (promoLabelArg || '');
-      const promoIcon = liveMode
-        ? (_live.promoIcon || '')
-        : (promoIconArg !== '' ? promoIconArg : '\u25b6\ufe0f');
+      let links = liveMode ? getPromoLinks() : [];
+      if (!liveMode) {
+        if (promoUrlArg) {
+          links = [{
+            icon: promoIconArg !== '' ? promoIconArg : '\u25b6\ufe0f',
+            label: promoLabelArg || '',
+            url: promoUrlArg
+          }];
+        }
+      }
+      promoUrl = links.length ? links[0].url : '';
+      promoLabel = links.length ? (links[0].label || '') : '';
 
-      if (promoUrl && content && typeof content === 'object' && !Array.isArray(content)) {
-        const label = promoLabel || 'Link';
-        const icon = String(promoIcon || '').trim();
-        promoLine = `${icon ? icon + ' ' : ''}${label}: ${promoUrl}`;
-        if (typeof content.text === 'string' && !content.text.includes(promoUrl)) {
-          content.text = `${content.text}\n\n${promoLine}`;
-        } else if (typeof content.caption === 'string' && !content.caption.includes(promoUrl)) {
-          content.caption = `${content.caption}\n\n${promoLine}`;
+      if (links.length && content && typeof content === 'object' && !Array.isArray(content)) {
+        const isText = typeof content.text === 'string';
+        const isCaption = typeof content.caption === 'string';
+        if (isText || isCaption) {
+          const body = isText ? content.text : content.caption;
+          // never list the same link twice (e.g. a command that already prints it)
+          const missing = links.filter((l) => !body.includes(l.url));
+          if (missing.length) {
+            promoLines = missing.map((l) => {
+              const icon = String(l.icon || '').trim();
+              return `${icon ? icon + ' ' : ''}${l.label || 'Link'}: ${l.url}`;
+            });
+            promoLine = promoLines.join('\n');
+            const next = `${body}\n\n${promoLine}`;
+            if (isText) content.text = next;
+            else content.caption = next;
+          }
         }
       }
 

@@ -63,7 +63,7 @@
         </p>
       </div>
       <p style="opacity:.7; margin-bottom:14px; font-size:14px;">
-        The <strong>promo link</strong> is appended to every outgoing message
+        Every <strong>promo link</strong> you list is appended to every outgoing message
         (text and media captions) as <code>icon label: url</code>. <strong>Both the icon and
         the label are free text</strong> — type anything you want to promote (YouTube, Telegram,
         TikTok, a website…). Leave the URL empty to switch the promo line off completely.
@@ -103,16 +103,14 @@
             <input type="text" id="brand-channel-jid" placeholder="120363000000000000@newsletter">
           </div>
           <div class="form-group">
-            <label>Promo Icon <span style="opacity:.6;font-size:12px;">(emoji — blank hides it)</span></label>
-            <input type="text" id="brand-promo-icon" placeholder="▶️" maxlength="8" style="max-width:120px;">
-          </div>
-          <div class="form-group">
-            <label>Promo Link Label <span style="opacity:.6;font-size:12px;">(free text — anything you promote)</span></label>
-            <input type="text" id="brand-promo-label" placeholder="YouTube" maxlength="40">
-          </div>
-          <div class="form-group">
-            <label>Promo Link URL <span style="opacity:.6;font-size:12px;">(appended to every reply — blank = off)</span></label>
-            <input type="url" id="brand-promo-url" placeholder="https://www.youtube.com/@SingAgainABC">
+            <label>Promo Links <span style="opacity:.6;font-size:12px;">(every link below is listed on every bot reply, top to bottom)</span></label>
+            <div id="promo-links-list" style="display:flex;flex-direction:column;gap:10px;"></div>
+            <button type="button" class="btn btn-secondary btn-sm" onclick="addPromoLinkRow()" style="margin-top:10px;">+ Add promo link</button>
+            <p style="opacity:.6;font-size:12px;margin:8px 0 0;">
+              Icon is any emoji, label is free text (YouTube, Telegram, a shop…). A row with an empty URL
+              is ignored, so clearing every URL switches the promo block off. Saving re-publishes instantly
+              to both bots — no restart.
+            </p>
           </div>
           <div class="form-group">
             <label style="display:flex;gap:8px;align-items:center;cursor:pointer;">

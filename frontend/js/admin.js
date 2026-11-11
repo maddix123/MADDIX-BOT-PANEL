@@ -423,6 +423,51 @@ async function deletePackage(pkgId) {
 
 
 // ==================== BOT BRANDING ====================
+// Several promo links can be active at once; every one of them is appended to
+// every bot reply (one line each, in this order).
+let promoLinks = [];
+
+function promoRowHtml(link, i) {
+  return `
+    <div class="promo-row" data-index="${i}" style="display:flex;gap:8px;align-items:center;flex-wrap:wrap;background:#0f1117;border:1px solid #2a2f3a;border-radius:8px;padding:8px 10px;">
+      <input type="text" class="promo-icon" value="${(link.icon || '').replace(/"/g, '&quot;')}" placeholder="🔗" maxlength="8" style="width:64px;text-align:center;padding:8px;">
+      <input type="text" class="promo-label" value="${(link.label || '').replace(/"/g, '&quot;')}" placeholder="Label (YouTube)" maxlength="40" style="flex:1 1 150px;min-width:120px;padding:8px;">
+      <input type="url" class="promo-url" value="${(link.url || '').replace(/"/g, '&quot;')}" placeholder="https://…" style="flex:2 1 240px;min-width:180px;padding:8px;">
+      <button type="button" class="btn btn-danger btn-sm" onclick="removePromoLinkRow(${i})" title="Remove this link" style="background:#e74c3c;color:#fff;border:none;">✕</button>
+    </div>`;
+}
+
+function renderPromoLinkRows() {
+  const box = document.getElementById('promo-links-list');
+  if (!box) return;
+  box.innerHTML = promoLinks.map(promoRowHtml).join('');
+  box.querySelectorAll('input').forEach((el) => el.addEventListener('input', updatePromoPreview));
+  updatePromoPreview();
+}
+
+function addPromoLinkRow(link) {
+  promoLinks.push(link && typeof link === 'object' ? link : { icon: '🔗', label: '', url: '', enabled: true });
+  renderPromoLinkRows();
+}
+
+function removePromoLinkRow(index) {
+  promoLinks.splice(index, 1);
+  renderPromoLinkRows();
+}
+
+function collectPromoLinks() {
+  const rows = document.querySelectorAll('#promo-links-list .promo-row');
+  const out = [];
+  rows.forEach((row) => {
+    const url = row.querySelector('.promo-url').value.trim();
+    const label = row.querySelector('.promo-label').value.trim();
+    const icon = row.querySelector('.promo-icon').value.trim();
+    if (!url) return;
+    out.push({ icon, label, url, enabled: true });
+  });
+  return out;
+}
+
 async function loadBranding() {
   try {
     const res = await fetch(`${API_URL}/admin/branding`, {
@@ -439,12 +484,17 @@ async function loadBranding() {
     document.getElementById('brand-author').value = branding.author || '';
     document.getElementById('brand-channel-link').value = branding.channelLink || '';
     document.getElementById('brand-channel-jid').value = branding.channelJid || '';
-    document.getElementById('brand-promo-label').value = branding.promoLabel || '';
-    document.getElementById('brand-promo-icon').value = branding.promoIcon || '';
+    // multi-link list (falls back to the old single promo fields)
+    promoLinks = Array.isArray(branding.promoLinks) && branding.promoLinks.length
+      ? branding.promoLinks.map((l) => ({ icon: l.icon || '', label: l.label || '', url: l.url || '', enabled: l.enabled !== false }))
+      : (branding.promoUrl
+          ? [{ icon: branding.promoIcon || '', label: branding.promoLabel || '', url: branding.promoUrl, enabled: true }]
+          : []);
+    if (!promoLinks.length) promoLinks = [{ icon: '🔗', label: '', url: '', enabled: true }];
+    renderPromoLinkRows();
     document.getElementById('brand-promo-button').checked = branding.promoAsButton !== false;
     document.getElementById('brand-song-document').checked = branding.songAsDocument !== false;
     document.getElementById('brand-fast-songs').checked = branding.preferFastSongs !== false;
-    document.getElementById('brand-promo-url').value = branding.promoUrl || '';
     document.getElementById('brand-group-link').value = branding.groupLink || '';
     updatePromoPreview();
   } catch (err) {
@@ -556,12 +606,14 @@ async function saveBranding() {
     author: document.getElementById('brand-author').value.trim(),
     channelLink: document.getElementById('brand-channel-link').value.trim(),
     channelJid: document.getElementById('brand-channel-jid').value.trim(),
-    promoLabel: document.getElementById('brand-promo-label').value.trim(),
-    promoIcon: document.getElementById('brand-promo-icon').value.trim(),
+    promoLinks: collectPromoLinks(),
+    // legacy single-link mirror (first enabled link) for older bot builds
+    promoLabel: (collectPromoLinks()[0] || {}).label || '',
+    promoIcon: (collectPromoLinks()[0] || {}).icon || '',
+    promoUrl: (collectPromoLinks()[0] || {}).url || '',
     promoAsButton: document.getElementById('brand-promo-button').checked,
     songAsDocument: document.getElementById('brand-song-document').checked,
     preferFastSongs: document.getElementById('brand-fast-songs').checked,
-    promoUrl: document.getElementById('brand-promo-url').value.trim(),
     groupLink: document.getElementById('brand-group-link').value.trim()
   };
   try {
@@ -585,24 +637,25 @@ async function saveBranding() {
 function updatePromoPreview() {
   const box = document.getElementById('brand-promo-preview');
   if (!box) return;
-  const icon = (document.getElementById('brand-promo-icon')?.value || '').trim();
-  const label = (document.getElementById('brand-promo-label')?.value || '').trim();
-  const url = (document.getElementById('brand-promo-url')?.value || '').trim();
-  if (!url) {
-    box.textContent = '(promo line off — no link is appended)';
+  const rows = document.querySelectorAll('#promo-links-list .promo-row');
+  const lines = [];
+  rows.forEach((row) => {
+    const icon = row.querySelector('.promo-icon').value.trim();
+    const label = row.querySelector('.promo-label').value.trim();
+    const url = row.querySelector('.promo-url').value.trim();
+    if (!url) return;
+    lines.push(`${icon ? icon + ' ' : ''}${label || 'Link'}: ${url}`);
+  });
+  if (!lines.length) {
+    box.textContent = '(promo block off — no link is appended)';
     box.style.color = '#8b93a1';
     return;
   }
-  const line = `${icon ? icon + ' ' : ''}${label || 'Link'}: ${url}`;
-  box.textContent = 'Pong!\n\n' + line;
+  box.textContent = 'Pong!\n\n' + lines.join('\n');
   box.style.color = '#9fd6ff';
 }
 
 function wirePromoPreview() {
-  ['brand-promo-icon', 'brand-promo-label', 'brand-promo-url'].forEach((id) => {
-    const el = document.getElementById(id);
-    if (el) el.addEventListener('input', updatePromoPreview);
-  });
   updatePromoPreview();
 }
 if (document.readyState === 'loading') {

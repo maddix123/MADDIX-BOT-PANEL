@@ -11,11 +11,38 @@ export const BRANDING_FILE = path.join(__dirname, '../../bots/shared-branding.js
 
 const FIELDS = ['botName', 'botOwner', 'ownerNumber', 'packname', 'author', 'channelLink', 'channelJid', 'promoLabel', 'promoIcon', 'promoUrl', 'promoAsButton', 'songAsDocument', 'preferFastSongs', 'groupLink'];
 
+/**
+ * Normalised promo links, in the order the admin arranged them.
+ * A link survives only if it is enabled and carries an http(s) URL, so the bots
+ * never have to re-validate anything.
+ */
+export function normalisePromoLinks(links, legacy = {}) {
+  let list = Array.isArray(links) ? links : [];
+  if (!list.length && legacy && legacy.url) {
+    list = [{ icon: legacy.icon, label: legacy.label, url: legacy.url, enabled: true }];
+  }
+  return list
+    .filter((l) => l && l.enabled !== false)
+    .map((l) => ({
+      icon: String(l.icon || '').trim().slice(0, 8),
+      label: String(l.label || '').trim().slice(0, 40),
+      url: String(l.url || '').trim()
+    }))
+    .filter((l) => /^https?:\/\//i.test(l.url))
+    .slice(0, 12);
+}
+
 /** Write the current branding for all bots to pick up. */
 export function publishBranding(branding) {
   try {
     const payload = { _updatedAt: new Date().toISOString() };
     for (const f of FIELDS) payload[f] = branding?.[f] ?? '';
+    // array field, published separately (never through the ?? '' loop)
+    payload.promoLinks = normalisePromoLinks(branding?.promoLinks, {
+      icon: branding?.promoIcon,
+      label: branding?.promoLabel,
+      url: branding?.promoUrl
+    });
     fs.mkdirSync(path.dirname(BRANDING_FILE), { recursive: true });
     // write-then-rename so a bot polling mid-write can never read half a file
     const tmp = BRANDING_FILE + '.tmp';

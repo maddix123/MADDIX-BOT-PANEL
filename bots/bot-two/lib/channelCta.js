@@ -16,7 +16,7 @@
  */
 import fs from "fs";
 import path from "path";
-import { getBranding } from './liveBranding.js';
+import { getBranding, getPromoLinks } from './liveBranding.js';
 import { fileURLToPath } from "url";
 
 const __dirname = path.dirname(fileURLToPath(import.meta.url));
@@ -85,25 +85,36 @@ function attachChannelCta(sock, opts = {}) {
       // link has to live in the text itself to be tappable.
       try {
         const _live = getBranding();
-        // Both the label and the icon are admin-editable, so the promo line can
+        // Both the label and the icon are admin-editable, so the promo block can
         // advertise anything — YouTube today, Telegram or a website tomorrow.
+        // EVERY enabled link is listed, one per line, in the admin's order.
         // Once the shared branding file has been read it is authoritative: a
-        // deliberately blank icon or URL must beat the attach-time values
-        // (that is how the admin switches the promo line off).
+        // deliberately empty list must beat the attach-time values
+        // (that is how the admin switches the promo block off).
         const live = !!_live._loaded;
-        const promoUrl = live ? (_live.promoUrl || '') : (promoUrlArg || '');
-        const promoLabel = live ? (_live.promoLabel || '') : (promoLabelArg || '');
-        const promoIcon = live
-          ? (_live.promoIcon || '')
-          : (promoIconArg !== '' ? promoIconArg : '\u25b6\ufe0f');
-        if (promoUrl && content && typeof content === 'object' && !Array.isArray(content)) {
-          const label = promoLabel || 'Link';
-          const icon = String(promoIcon || '').trim();
-          const line = `${icon ? icon + ' ' : ''}${label}: ${promoUrl}`;
-          if (typeof content.text === 'string' && !content.text.includes(promoUrl)) {
-            content.text = `${content.text}\n\n${line}`;
-          } else if (typeof content.caption === 'string' && !content.caption.includes(promoUrl)) {
-            content.caption = `${content.caption}\n\n${line}`;
+        let links = live ? getPromoLinks() : [];
+        if (!live && promoUrlArg) {
+          links = [{
+            icon: promoIconArg !== '' ? promoIconArg : '\u25b6\ufe0f',
+            label: promoLabelArg || '',
+            url: promoUrlArg
+          }];
+        }
+        if (links.length && content && typeof content === 'object' && !Array.isArray(content)) {
+          const isText = typeof content.text === 'string';
+          const isCaption = typeof content.caption === 'string';
+          if (isText || isCaption) {
+            const body = isText ? content.text : content.caption;
+            const missing = links.filter((l) => !body.includes(l.url));
+            if (missing.length) {
+              const block = missing.map((l) => {
+                const icon = String(l.icon || '').trim();
+                return `${icon ? icon + ' ' : ''}${l.label || 'Link'}: ${l.url}`;
+              }).join('\n');
+              const next = `${body}\n\n${block}`;
+              if (isText) content.text = next;
+              else content.caption = next;
+            }
           }
         }
       } catch (_) { /* never break a send over a promo link */ }

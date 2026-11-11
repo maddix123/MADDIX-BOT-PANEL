@@ -44,6 +44,23 @@ const brandingSchema = new mongoose.Schema({
   // .song speed policy: true = SoundCloud/Audius first (2-4 s), false = YouTube first (10-15 s).
   preferFastSongs: { type: Boolean, default: true },
   promoUrl: { type: String, default: 'https://www.youtube.com/@SingAgainABC', trim: true },
+  // Several promo links, all listed on every bot reply (one per line).
+  // The single promoIcon/promoLabel/promoUrl above are kept as the legacy
+  // fallback for old bot builds and are re-derived from promoLinks[0] on save.
+  promoLinks: {
+    type: [
+      new mongoose.Schema(
+        {
+          icon: { type: String, default: '🔗', trim: true },
+          label: { type: String, default: '', trim: true },
+          url: { type: String, default: '', trim: true },
+          enabled: { type: Boolean, default: true }
+        },
+        { _id: false }
+      )
+    ],
+    default: []
+  },
   groupLink: {
     type: String,
     default: 'https://chat.whatsapp.com/YOUR_GROUP_CODE',
