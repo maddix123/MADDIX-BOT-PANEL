@@ -41,7 +41,9 @@ botInstanceSchema.methods.markConnected = async function(phone) {
   if (phone) this.phoneNumber = phone;
   await this.constructor.updateOne(
     { _id: this._id },
-    { $set: { status: 'connected', ...(phone ? { phoneNumber: phone } : {}) } }
+    // clear the stale pairing code once we're actually connected — it was
+    // still being shown in the UI next to a connected bot
+    { $set: { status: 'connected', pairingCode: null, ...(phone ? { phoneNumber: phone } : {}) } }
   ).catch(() => {});
 };
 
