@@ -49,7 +49,7 @@ const pino = require("pino")
 const readline = require("readline")
 const { parsePhoneNumber } = require("libphonenumber-js")
 const { PHONENUMBER_MCC } = require('@whiskeysockets/baileys/lib/Utils/generics')
-const { rmSync, existsSync } = require('fs')
+const { rmSync, renameSync, existsSync } = require('fs')
 const { join } = require('path')
 
 // Import lightweight store
@@ -324,7 +324,11 @@ async function startXeonBotInc() {
             // Critical Fix: Only delete session on an EXPLICIT 401 logged out reason, never on temporary drops
             if (statusCode === DisconnectReason.loggedOut) {
                 try {
-                    rmSync('./session', { recursive: true, force: true })
+                    // Archive instead of deleting: WhatsApp already invalidated these
+                    // creds, but keeping a copy means a bug or a bad disconnect can
+                    // never destroy credentials we might still need to inspect/recover.
+                    const _dead = './session.dead.' + Date.now()
+                    if (existsSync('./session')) renameSync('./session', _dead)
                     console.log(chalk.yellow('Session logged out. Session folder deleted. Please re-authenticate.'))
                 } catch (error) {
                     console.error('Error deleting session:', error)

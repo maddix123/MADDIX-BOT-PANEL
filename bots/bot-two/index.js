@@ -1,6 +1,6 @@
 import 'dotenv/config';
 
-import fs, { existsSync, mkdirSync, rmSync } from 'fs';
+import fs, { existsSync, mkdirSync, rmSync, renameSync } from 'fs';
 import path, { dirname } from 'path';
 import chalk from 'chalk';
 import syntaxerror from 'syntax-error';
@@ -400,7 +400,8 @@ async function startQasimDev() {
                 catch (error) {
                     if (attempt < 3) {
                         try {
-                            rmSync('./session', { recursive: true, force: true });
+                            // archive rather than destroy (see bot-one for rationale)
+                        try { if (existsSync('./session')) renameSync('./session', './session.dead.' + Date.now()); } catch (_e) {}
                         }
                         catch (_e) { /* ignore */ }
                         await delay(3000);
@@ -503,7 +504,8 @@ async function startQasimDev() {
                 // Critical Fix: Only delete session on an EXPLICIT logged out reason, never on temporary drops
                 if (statusCode === DisconnectReason.loggedOut) {
                     try {
-                        rmSync('./session', { recursive: true, force: true });
+                        // archive rather than destroy (see bot-one for rationale)
+                        try { if (existsSync('./session')) renameSync('./session', './session.dead.' + Date.now()); } catch (_e) {}
                     }
                     catch (_e) { /* ignore */ }
                     printLog('warning', 'Session logged out. Session folder deleted. Please re-authenticate.');
