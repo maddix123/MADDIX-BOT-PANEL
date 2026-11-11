@@ -30,7 +30,7 @@ router.get('/branding', authenticate, requireAdmin, async (req, res) => {
 
 router.put('/branding', authenticate, requireAdmin, async (req, res) => {
   try {
-    const allowed = ['botName', 'botOwner', 'ownerNumber', 'packname', 'author', 'channelLink', 'channelJid', 'groupLink'];
+    const allowed = ['botName', 'botOwner', 'ownerNumber', 'packname', 'author', 'channelLink', 'channelJid', 'promoLabel', 'promoUrl', 'groupLink'];
     const branding = await Branding.getBranding();
 
     for (const field of allowed) {
@@ -41,7 +41,7 @@ router.put('/branding', authenticate, requireAdmin, async (req, res) => {
     if (branding.channelJid && !/^[0-9]+@newsletter$/.test(branding.channelJid)) {
       return res.status(400).json({ error: 'channelJid must look like 120363000000000000@newsletter' });
     }
-    for (const field of ['channelLink', 'groupLink']) {
+    for (const field of ['channelLink', 'groupLink', 'promoUrl']) {
       const v = branding[field];
       if (v && !/^https?:\/\//i.test(v)) {
         return res.status(400).json({ error: `${field} must start with http:// or https://` });

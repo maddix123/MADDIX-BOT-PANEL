@@ -451,7 +451,9 @@ async function startQasimDev() {
                 try {
                     attachChannelCta(QasimDev, {
                         botName: config.botName || 'Maddix Bot',
-                        channelLink: config.channelLink || process.env.CHANNEL_LINK || ''
+                        channelLink: config.channelLink || process.env.CHANNEL_LINK || '',
+                        promoLabel: config.promoLabel || process.env.PROMO_LABEL || '',
+                        promoUrl: config.promoUrl || process.env.PROMO_URL || ''
                     });
                 } catch (e) { printLog('warn', '[channel] CTA not attached: ' + e.message); }
                 await MADDIX_NOTIFY('bot-status', {status:'connected', phone: QasimDev.user?.id?.split(':')[0]||''});

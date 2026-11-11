@@ -68,7 +68,7 @@ async function resolveChannelJid(sock, link, log = console.log) {
  * own presence/status broadcasts where the CTA makes no sense.
  */
 function attachChannelCta(sock, opts = {}) {
-  const { botName = 'Maddix Bot', channelLink = '' } = opts;
+  const { botName = 'Maddix Bot', channelLink = '', promoLabel = '', promoUrl = '' } = opts;
   if (sock.__channelCtaAttached) return;
   sock.__channelCtaAttached = true;
 
@@ -76,7 +76,22 @@ function attachChannelCta(sock, opts = {}) {
 
   sock.sendMessage = async (jid, content, options = {}) => {
     try {
-      const tags = [];
+      // ---- 1. promo link (YouTube etc.) appended to the message body ----
+      // The "View Channel" CTA can only open a WhatsApp channel, so an external
+      // link has to live in the text itself to be tappable.
+      try {
+        if (promoUrl && content && typeof content === 'object' && !Array.isArray(content)) {
+          const label = promoLabel || 'Link';
+          const line = `▶️ ${label}: ${promoUrl}`;
+          if (typeof content.text === 'string' && !content.text.includes(promoUrl)) {
+            content.text = `${content.text}\n\n${line}`;
+          } else if (typeof content.caption === 'string' && !content.caption.includes(promoUrl)) {
+            content.caption = `${content.caption}\n\n${line}`;
+          }
+        }
+      } catch (_) { /* never break a send over a promo link */ }
+
+      // ---- 2. "View Channel" CTA (WhatsApp channel only) ----
       if (content && resolvedJid) {
         const skip =
           content.react || content.protocolMessage || content.pollUpdateMessage ||

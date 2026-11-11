@@ -26,6 +26,11 @@ const brandingSchema = new mongoose.Schema({
   // Newsletter JID used for the "View Channel" CTA on every bot message.
   // Auto-resolved by the bot from channelLink if left empty.
   channelJid: { type: String, default: '', trim: true },
+  // Extra tappable link appended to every bot message (YouTube, TikTok, site...).
+  // Separate from channelLink because the "View Channel" CTA can only ever open
+  // a WhatsApp channel — it cannot be pointed at an external URL.
+  promoLabel: { type: String, default: 'YouTube', trim: true },
+  promoUrl: { type: String, default: 'https://www.youtube.com/@SingAgainABC', trim: true },
   groupLink: {
     type: String,
     default: 'https://chat.whatsapp.com/YOUR_GROUP_CODE',

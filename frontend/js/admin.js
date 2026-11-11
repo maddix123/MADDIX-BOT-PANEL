@@ -460,6 +460,8 @@ async function loadBranding() {
     document.getElementById('brand-author').value = branding.author || '';
     document.getElementById('brand-channel-link').value = branding.channelLink || '';
     document.getElementById('brand-channel-jid').value = branding.channelJid || '';
+    document.getElementById('brand-promo-label').value = branding.promoLabel || '';
+    document.getElementById('brand-promo-url').value = branding.promoUrl || '';
     document.getElementById('brand-group-link').value = branding.groupLink || '';
   } catch (err) {
     showToast('error', 'Error', err.message);
@@ -475,6 +477,8 @@ async function saveBranding() {
     author: document.getElementById('brand-author').value.trim(),
     channelLink: document.getElementById('brand-channel-link').value.trim(),
     channelJid: document.getElementById('brand-channel-jid').value.trim(),
+    promoLabel: document.getElementById('brand-promo-label').value.trim(),
+    promoUrl: document.getElementById('brand-promo-url').value.trim(),
     groupLink: document.getElementById('brand-group-link').value.trim()
   };
   try {

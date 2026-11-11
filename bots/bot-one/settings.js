@@ -22,6 +22,8 @@ const settings = {
 
   // ---- links (admin-configurable from the panel) --------------------------
   channelLink: env.CHANNEL_LINK || 'https://whatsapp.com/channel/YOUR_CHANNEL_ID',
+  promoLabel:  env.PROMO_LABEL  || 'YouTube',
+  promoUrl:    env.PROMO_URL    || '',
   groupLink:   env.GROUP_LINK   || 'https://chat.whatsapp.com/YOUR_GROUP_CODE',
   ytch:        env.YT_CHANNEL   || 'maddix pro',
 

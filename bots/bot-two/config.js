@@ -15,6 +15,8 @@ const config = {
     commandMode: process.env.COMMAND_MODE || 'public',
     timeZone: process.env.TIMEZONE || 'Asia/Karachi',
     // Links
+    promoLabel: process.env.PROMO_LABEL || 'YouTube',
+    promoUrl: process.env.PROMO_URL || '',
     channelLink: process.env.CHANNEL_LINK || 'https://whatsapp.com/channel/YOUR_CHANNEL_ID',
     groupLink: process.env.GROUP_LINK || 'https://chat.whatsapp.com/YOUR_GROUP_CODE',
     // Brand owner (display); ownerNumber above stays the functional owner

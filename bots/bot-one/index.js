@@ -285,7 +285,9 @@ async function startXeonBotInc() {
             try {
                 attachChannelCta(XeonBotInc, {
                     botName: settings.botName || process.env.BOT_NAME || 'Maddix Bot',
-                    channelLink: settings.channelLink || process.env.CHANNEL_LINK || ''
+                    channelLink: settings.channelLink || process.env.CHANNEL_LINK || '',
+                    promoLabel: settings.promoLabel || process.env.PROMO_LABEL || '',
+                    promoUrl: settings.promoUrl || process.env.PROMO_URL || ''
                 })
             } catch (e) { console.log('[channel] CTA not attached:', e.message) }
 
