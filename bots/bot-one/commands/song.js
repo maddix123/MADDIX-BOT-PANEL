@@ -138,20 +138,25 @@ async function songCommand(sock, chatId, message) {
 		let audioBuffer;
 		let downloadSuccess = false;
 
-		// ---- Primary source: our own yt-dlp on the server ----
-		// The three public APIs below have been dying one by one (404 / DNS /
-		// "DEPLOYMENT_DISABLED"), which is what produced the misleading
-		// "Download blocked ... legal restrictions" message.
-		try {
-			const local = await ytdlp.downloadAudio(video.url, { log: console.log });
-			audioBuffer = local.buffer;
-			audioData = { title: local.title || video.title };
-			downloadSuccess = true;
-			console.log(`[SONG] yt-dlp ok (${local.size} bytes, ${local.ext})`);
-		} catch (localErr) {
-			needsCookies = !!localErr.needsCookies;
-			failReason = localErr.reason || '';
-			console.log('[SONG] yt-dlp failed, falling back to public APIs:', localErr.message);
+		// ---- 1) YouTube (needs working cookies) ----
+		// If the cookies are known-bad we do not even try: the attempt is a guaranteed
+		// bot-check and only adds seconds to every request.
+		const youtubeOk = typeof ytdlp.youtubeUsable === 'function' ? ytdlp.youtubeUsable() : true;
+		if (!youtubeOk) {
+			console.log('[SONG] YouTube cookies unusable — using cookie-free sources directly');
+		}
+		if (youtubeOk) {
+			try {
+				const local = await ytdlp.downloadAudio(video.url, { log: console.log });
+				audioBuffer = local.buffer;
+				audioData = { title: local.title || video.title };
+				downloadSuccess = true;
+				console.log(`[SONG] yt-dlp ok (${local.size} bytes, ${local.ext})`);
+			} catch (localErr) {
+				needsCookies = !!localErr.needsCookies;
+				failReason = localErr.reason || '';
+				console.log('[SONG] yt-dlp failed:', localErr.message);
+			}
 		}
 		
 		
@@ -179,7 +184,10 @@ async function songCommand(sock, chatId, message) {
 			throw new Error('All download sources failed. The content may be unavailable or blocked in your region.');
 		}
 
-		if (usedFallback) {
+		// Only mention the fallback when we actually tried YouTube and it refused.
+		// When YouTube is skipped on purpose (dead cookies) the customer sees nothing
+		// unusual — the song simply arrives.
+		if (usedFallback && youtubeOk) {
 			try {
 				await sock.sendMessage(chatId, {
 					text: `ℹ️ YouTube is not serving this server right now, so this was downloaded from *${usedFallback}*.`

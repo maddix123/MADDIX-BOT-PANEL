@@ -177,9 +177,15 @@ function withSlot(fn) {
 }
 
 /** Run yt-dlp; resolves {stdout, stderr}. Rejects on non-zero exit or timeout. */
-function run(args, timeoutMs, log = () => {}) {
+function run(args, timeoutMs, log = () => {}, signal = null) {
   return new Promise((resolve, reject) => {
+    if (signal && signal.aborted) return reject(new Error('aborted'));
     const child = spawn(BIN, args, { stdio: ['ignore', 'pipe', 'pipe'] });
+    const onAbort = () => {
+      try { child.kill('SIGKILL'); } catch (_) {}
+      reject(new Error('aborted'));
+    };
+    if (signal) signal.addEventListener('abort', onAbort, { once: true });
     let stdout = '';
     let stderr = '';
     let done = false;
@@ -271,6 +277,34 @@ function readAndClean(dir) {
   }
 }
 
+const HEALTH_FILE = '/opt/maddix-portal-v2/credentials/download-health.json';
+let lastHealthWrite = 0;
+
+/**
+ * Remember that YouTube just refused us, so later requests skip it immediately
+ * and the panel can say so without waiting for the 6-hourly cron.
+ */
+function noteYouTubeFailure(reason) {
+  const now = Date.now();
+  if (now - lastHealthWrite < 10 * 60 * 1000) return;   // throttle
+  lastHealthWrite = now;
+  try {
+    let prev = {};
+    try { prev = JSON.parse(fs.readFileSync(HEALTH_FILE, 'utf8')); } catch (_) {}
+    const payload = {
+      ...prev,
+      ok: false,
+      reason: reason || 'cookies_expired',
+      fallbackOk: prev.fallbackOk !== false,
+      checkedAt: new Date().toISOString(),
+      source: 'bot'
+    };
+    const tmp = HEALTH_FILE + '.tmp';
+    fs.writeFileSync(tmp, JSON.stringify(payload, null, 2));
+    fs.renameSync(tmp, HEALTH_FILE);
+  } catch (_) {}
+}
+
 /** Download audio for a YouTube URL and return an MP3 buffer. */
 async function downloadAudio(url, opts = {}) {
   const { log = () => {}, timeoutMs = 180000 } = opts;
@@ -311,6 +345,9 @@ async function downloadAudio(url, opts = {}) {
       log(`[yt-dlp] audio ok: ${size} bytes ${ext} — ${title}`);
       return { buffer, ext, size, title, source: 'yt-dlp' };
     } catch (err) {
+      if (err && (err.reason === 'botCheck' || err.reason === 'forbidden')) {
+        noteYouTubeFailure(err.reason === 'forbidden' ? 'blocked' : 'cookies_expired');
+      }
       try { fs.rmSync(dir, { recursive: true, force: true }); } catch (_) {}
       throw err;
     }
@@ -434,8 +471,8 @@ function mergeJar(masterPath, jarPath) {
 
 /** Download audio from a yt-dlp "search:" target (SoundCloud etc). */
 async function searchAudio(target, sourceName, opts = {}) {
-  const { log = () => {}, timeoutMs = 180000, extra = [] } = opts;
-  return withSlot(async () => {
+  const { log = () => {}, timeoutMs = 180000, extra = [], signal = null } = opts;
+  {
     const dir = fs.mkdtempSync(path.join(os.tmpdir(), 'maddix-fb-'));
     try {
       const { stdout } = await run([
@@ -445,7 +482,7 @@ async function searchAudio(target, sourceName, opts = {}) {
         '-x', '--audio-format', 'mp3', '--audio-quality', '5',
         '-o', path.join(dir, 'audio.%(ext)s'),
         target
-      ], timeoutMs, log);
+      ], timeoutMs, log, signal);
       const title = stdout.split('\n').map((s) => s.trim()).filter(Boolean).pop() || '';
       const out = readAndClean(dir);
       log(`[fallback] ${sourceName} ok: ${out.size} bytes — ${title}`);
@@ -454,39 +491,50 @@ async function searchAudio(target, sourceName, opts = {}) {
       try { fs.rmSync(dir, { recursive: true, force: true }); } catch (_) {}
       throw err;
     }
-  });
+  }
 }
 
 /** Audius: free public API, no account, no cookies, full-length tracks. */
 async function audiusAudio(query, opts = {}) {
-  const { log = () => {} } = opts;
+  const { log = () => {}, signal: outer = null } = opts;
   const APP = 'MADDIXBOT';
   const ctl = (ms) => {
     const c = new AbortController();
-    setTimeout(() => c.abort(), ms).unref?.();
+    const t = setTimeout(() => c.abort(), ms);
+    if (t.unref) t.unref();
+    if (outer && outer.aborted) c.abort();
+    if (outer) outer.addEventListener('abort', () => c.abort(), { once: true });
     return c.signal;
   };
 
-  const hostsRes = await fetch('https://api.audius.co', { signal: ctl(15000) });
-  const hosts = (await hostsRes.json()).data || [];
+  let hosts = [];
+  try {
+    const hostsRes = await fetch('https://api.audius.co', { signal: ctl(15000) });
+    hosts = (await hostsRes.json()).data || [];
+  } catch (_) {}
+  if (!Array.isArray(hosts) || !hosts.length) {
+    hosts = ['https://discoveryprovider.audius.co', 'https://api.audius.co'];
+  }
   let lastErr;
-  for (const host of hosts.slice(0, 3)) {
+  for (const host of hosts.slice(0, 5)) {
     try {
       const sres = await fetch(
         `${host}/v1/tracks/search?query=${encodeURIComponent(query)}&app_name=${APP}`,
         { signal: ctl(20000) }
       );
       const tracks = (await sres.json()).data || [];
-      const usable = tracks.filter((t) => t && t.is_streamable && !t.is_delete).slice(0, 4);
+      const usable = tracks
+        .filter((t) => t && t.is_streamable && !t.is_delete)
+        .sort((a, b) => (JUNK_TITLE.test(a.title) ? 1 : 0) - (JUNK_TITLE.test(b.title) ? 1 : 0) ||
+                        (b.duration || 0) - (a.duration || 0))
+        .slice(0, 4);
       if (!usable.length) continue;
       // prefer a full-length result over a 30-second snippet
       usable.sort((a, b) => (b.duration || 0) - (a.duration || 0));
       const track = usable[0];
-      const buf = await withSlot(async () => {
-        const r = await fetch(`${host}/v1/tracks/${track.id}/stream?app_name=${APP}`, { signal: ctl(120000) });
-        if (!r.ok) throw new Error(`stream HTTP ${r.status}`);
-        return Buffer.from(await r.arrayBuffer());
-      });
+      const r = await fetch(`${host}/v1/tracks/${track.id}/stream?app_name=${APP}`, { signal: ctl(120000) });
+      if (!r.ok) throw new Error(`stream HTTP ${r.status}`);
+      const buf = Buffer.from(await r.arrayBuffer());
       if (!buf || buf.length < 20000) throw new Error('stream too small');
       log(`[fallback] audius ok: ${buf.length} bytes — ${track.title}`);
       return {
@@ -504,32 +552,110 @@ async function audiusAudio(query, opts = {}) {
 }
 
 /**
+ * How well does a result title match what was asked for? Used to avoid handing
+ * someone a 30-second cover when the real track was available.
+ */
+function scoreMatch(title, query) {
+  const words = (t) => String(t || '')
+    .toLowerCase()
+    .replace(/[^\p{L}\p{N} ]/gu, ' ')
+    .split(/\s+/)
+    .filter((w) => w.length > 2);
+  const q = words(query);
+  if (!q.length) return 0;
+  const t = new Set(words(title));
+  let hit = 0;
+  for (const w of q) if (t.has(w)) hit++;
+  let score = hit / q.length;
+  // A cover/remix/slowed version matches every word of the query too — which is
+  // exactly why it used to win. Push those down hard.
+  if (JUNK_TITLE.test(title || '')) score *= 0.3;
+  return score;
+}
+
+const JUNK_TITLE = /cover|remix|slowed|sped ?up|instrumental|karaoke|mashup|fingerstyle|nightcore|8d|lofi|lo-fi|bass ?boost|reverb|edit|flip|bootleg|tribute/i;
+
+/**
  * Try to get a song from sources that never need cookies.
  * Used when YouTube refuses (dead cookies, IP block).
+ *
+ * Both sources start at once (Audius ~4 s, SoundCloud ~11 s). The first result
+ * that clearly matches the request wins immediately; if the early one is only a
+ * loose match (a cover/remix), we give the slower source a few more seconds to
+ * produce something better.
  */
 async function fallbackAudio(query, opts = {}) {
   const { log = () => {} } = opts;
   const q = String(query || '').trim();
   if (!q) throw new Error('no query for fallback');
-  const attempts = [
-    ['SoundCloud', () => searchAudio(`scsearch10:${q}`, 'SoundCloud', { ...opts, extra: ['--match-filter', 'duration > 60'] })],
-    ['SoundCloud', () => searchAudio(`scsearch1:${q}`, 'SoundCloud', opts)],
-    ['Audius', () => audiusAudio(q, opts)]
-  ];
-  let lastErr;
-  for (const [name, fn] of attempts) {
-    try {
-      const res = await fn();
-      if (res && res.buffer && res.buffer.length) return res;
-    } catch (err) {
-      lastErr = err;
-      log(`[fallback] ${name} failed: ${err.message}`);
-    }
-  }
-  throw lastErr || new Error('all cookie-free fallbacks failed');
+
+  return withSlot(async () => {
+    const started = Date.now();
+    const GOOD = 0.6;
+    const GRACE_MS = 4000;      // how long to wait for a better (non-junk) match
+    const ctrls = [new AbortController(), new AbortController()];
+    const attempts = [
+      audiusAudio(q, { log, signal: ctrls[0].signal }).then((r) => ({ ...r, score: scoreMatch(r.title, q) })),
+      searchAudio(`scsearch5:${q}`, 'SoundCloud', { log, signal: ctrls[1].signal }).then((r) => ({ ...r, score: scoreMatch(r.title, q) }))
+    ];
+
+    return new Promise((resolve, reject) => {
+      let done = 0;
+      let best = null;
+      let lastErr = null;
+      let timer = null;
+      const finish = () => {
+        if (timer) clearTimeout(timer);
+        // stop the loser: no point downloading a second copy we will not use
+        for (const c of ctrls) { try { c.abort(); } catch (_) {} }
+        if (best) {
+          log(`[fallback] served by ${best.source} in ${Date.now() - started}ms (match ${best.score.toFixed(2)})`);
+          return resolve(best);
+        }
+        reject(lastErr || new Error('all cookie-free fallbacks failed'));
+      };
+
+      for (const p of attempts) {
+        p.then((res) => {
+          done++;
+          if (res && res.buffer && res.buffer.length > 20000) {
+            if (!best || res.score > best.score) best = res;
+            if (best.score >= GOOD) return finish();
+          }
+          if (done === attempts.length) return finish();
+          if (!timer) timer = setTimeout(finish, GRACE_MS);   // give the others a chance
+        }).catch((err) => {
+          done++;
+          lastErr = err;
+          log(`[fallback] source failed: ${err.message}`);
+          if (done === attempts.length) finish();
+        });
+      }
+    });
+  });
+}
+
+/**
+ * Is YouTube worth attempting right now?
+ *
+ * The datacenter IP gets bot-checked intermittently, so this follows the latest
+ * evidence rather than a fixed rule: if the health probe succeeded recently we
+ * try YouTube (best quality); if it failed recently we skip straight to the
+ * cookie-free sources (fast path). With no evidence we fall back to whether the
+ * cookie file still has its login cookies.
+ */
+function youtubeUsable() {
+  try {
+    const health = JSON.parse(fs.readFileSync(HEALTH_FILE, 'utf8'));
+    const age = health.checkedAt ? Date.now() - Date.parse(health.checkedAt) : Infinity;
+    if (age < 12 * 3600 * 1000) return health.ok === true;
+  } catch (_) {}
+  const st = cookiesStatus();
+  return !!(st.set && st.hasLogin);
 }
 
 module.exports = {
   downloadAudio, downloadVideo, available, cookiesStatus,
-  findCookieFile, makeJarCopy, mergeJar, fallbackAudio, searchAudio, audiusAudio, BIN
+  findCookieFile, makeJarCopy, mergeJar, fallbackAudio, searchAudio, audiusAudio,
+  youtubeUsable, noteYouTubeFailure, BIN
 };

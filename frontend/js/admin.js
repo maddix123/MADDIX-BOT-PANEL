@@ -481,10 +481,11 @@ function renderCookiesStatus(info) {
     el.innerHTML = `Cookies: <span style="color:#7ee2a8;">login cookies on file</span> ` +
       `(${(info.bytes / 1024).toFixed(1)} KB, saved ${new Date(info.updatedAt).toLocaleString()})`;
   } else if (info && info.set) {
-    el.innerHTML = `Cookies: <span style="color:#ffd479;">incomplete — the login cookies (SID / __Secure-*PSID) are gone.</span> ` +
-      `Re-export cookies.txt and save it again.`;
+    el.innerHTML = `YouTube cookies: <span style="color:#ffd479;">expired</span> — YouTube is skipped and songs come ` +
+      `from SoundCloud/Audius. Paste a fresh cookies.txt only if you want official YouTube audio.`;
   } else {
-    el.innerHTML = `Cookies: <span style="color:#ffb4a2;">none on file</span> — .song /.video will fail`;
+    el.innerHTML = `YouTube cookies: <span style="color:#ffb4a2;">none</span> — songs come from SoundCloud/Audius, ` +
+      `.video needs cookies.`;
   }
 }
 
@@ -494,7 +495,10 @@ function renderDownloadHealth(h) {
   if (!h) { el.textContent = 'Downloader: not checked yet'; return; }
   const when = h.checkedAt ? new Date(h.checkedAt).toLocaleString() : '?';
   if (h.ok) {
-    el.innerHTML = `YouTube: <span style="color:#7ee2a8;">working</span> (checked ${when})`;
+    el.innerHTML = `Downloads: <span style="color:#7ee2a8;">working via YouTube</span> (checked ${when})`;
+  } else if (h.fallbackOk) {
+    el.innerHTML = `Downloads: <span style="color:#7ee2a8;">working</span> — served by SoundCloud/Audius ` +
+      `(YouTube unavailable, checked ${when})`;
   } else {
     const why = {
       cookies_expired: 'cookies expired — export a fresh cookies.txt',
