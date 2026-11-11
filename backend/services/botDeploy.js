@@ -345,14 +345,11 @@ export async function restartBot(botInstance, botInstances, io) {
     botInstances.delete(botInstance.instanceId);
   }
   
-  // clear session to force fresh code
-  try {
-    const instanceDir = path.join(BOT_PATHS[botInstance.botType], 'instances', botInstance.instanceId);
-    const sessionDir = path.join(instanceDir, 'session');
-    if (fs.existsSync(sessionDir)) {
-      fs.rmSync(sessionDir, { recursive: true, force: true });
-    }
-  } catch(e) {}
+  // NEVER delete the session here.
+  // Deleting it on restart logged every user out of WhatsApp and forced a brand
+  // new pairing code each time — the "my bot reconnected as a new device after a
+  // restart" bug. A restart must reuse the existing session and only reload code.
+  // If a genuine logout is wanted, call resetSession() explicitly.
 
   botInstance.pairingCode = null;
   botInstance.status = 'connecting';
