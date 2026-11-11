@@ -43,13 +43,85 @@ const COOKIE_CANDIDATES = [
   '/opt/maddix-portal-v2/credentials/youtube-cookies.txt'
 ].filter(Boolean);
 
-function cookieArgs() {
+/**
+ * IMPORTANT: yt-dlp REWRITES the --cookies file when it exits. Pointed at the
+ * master file that meant every .song run replaced the admin's cookies with
+ * whatever cookies that one run happened to touch — dropping SID/SAPISID and
+ * killing the login after a couple of downloads. That is why the cookies seemed
+ * to "expire" within hours.
+ *
+ * So: the master file is now READ-ONLY. Each run gets a private throwaway copy,
+ * and the temporary jar is deleted afterwards. Nothing can degrade the master.
+ */
+function findCookieFile() {
   for (const c of COOKIE_CANDIDATES) {
     try {
-      if (fs.existsSync(c) && fs.statSync(c).size > 32) return { args: ['--cookies', c], file: c };
+      if (fs.existsSync(c) && fs.statSync(c).size > 32) return c;
     } catch (_) {}
   }
-  return { args: [], file: null };
+  return null;
+}
+
+/** A per-run, throwaway copy of the master cookie jar. */
+function makeJarCopy() {
+  const src = findCookieFile();
+  if (!src) return { args: [], jar: null, src: null };
+  try {
+    const jar = path.join(
+      os.tmpdir(),
+      `maddix-jar-${process.pid}-${Date.now()}-${Math.random().toString(16).slice(2)}.txt`
+    );
+    fs.copyFileSync(src, jar);
+    try { fs.chmodSync(jar, 0o600); } catch (_) {}
+    return { args: ['--cookies', jar], jar, src };
+  } catch (_) {
+    // worst case: read-only use of the master (a failing run writes nothing)
+    return { args: ['--cookies', src], jar: null, src };
+  }
+}
+
+/**
+ * Optional HTTP/SOCKS proxy: with a residential/mobile exit IP YouTube stops
+ * asking for cookies at all, which is the only truly cookie-free setup.
+ * Drop a line like  socks5://user:pass@host:1080  into
+ * credentials/download-proxy.txt (or set YTDLP_PROXY) to use it.
+ */
+function proxyArgs() {
+  const candidates = [
+    process.env.YTDLP_PROXY,
+    path.join(__dirname, '..', 'credentials', 'download-proxy.txt'),
+    '/opt/maddix-portal-v2/credentials/download-proxy.txt'
+  ].filter(Boolean);
+  for (const c of candidates) {
+    try {
+      if (fs.existsSync(c)) {
+        const v = fs.readFileSync(c, 'utf8').trim().split('\n')[0].trim();
+        if (/^(https?|socks4|socks5h?):\/\//i.test(v)) return ['--proxy', v];
+      }
+    } catch (_) {}
+  }
+  return [];
+}
+
+function dropJar(jar) {
+  if (!jar) return;
+  try { fs.unlinkSync(jar); } catch (_) {}
+}
+
+/** Kept for error classification: is a cookie file present at all? */
+function cookieArgs() {
+  const file = findCookieFile();
+  return { args: [], file };
+}
+
+/** Does the master still contain the cookies that actually log in? */
+function hasLoginCookies(file) {
+  try {
+    const txt = fs.readFileSync(file, 'utf8');
+    return /\t(SID|__Secure-1PSID|__Secure-3PSID)\t/.test(txt);
+  } catch (_) {
+    return false;
+  }
 }
 
 function cookiesStatus() {
@@ -57,11 +129,17 @@ function cookiesStatus() {
     try {
       if (fs.existsSync(c)) {
         const st = fs.statSync(c);
-        return { set: st.size > 32, file: c, bytes: st.size, updatedAt: st.mtime.toISOString() };
+        return {
+          set: st.size > 32,
+          hasLogin: hasLoginCookies(c),
+          file: c,
+          bytes: st.size,
+          updatedAt: st.mtime.toISOString()
+        };
       }
     } catch (_) {}
   }
-  return { set: false, file: COOKIE_CANDIDATES[0] || null };
+  return { set: false, hasLogin: false, file: COOKIE_CANDIDATES[0] || null };
 }
 
 // WhatsApp rejects files over ~64MB; stop before yt-dlp eats the disk.
@@ -157,11 +235,10 @@ function baseArgs() {
   // We deliberately do NOT pass --js-runtimes: forcing a JS runtime changes
   // YouTube's player client and made audio extraction fail with
   // "Requested format is not available" on this server.
-  const ck = cookieArgs();
   return [
     '-q', '--no-warnings', '--no-playlist', '--no-progress',
     '--no-cache-dir', '--no-simulate',
-    ...ck.args
+    ...proxyArgs()
   ];
 }
 
@@ -196,8 +273,10 @@ async function downloadAudio(url, opts = {}) {
   return withSlot(async () => {
     const dir = fs.mkdtempSync(path.join(os.tmpdir(), 'maddix-audio-'));
     try {
+      const jar = makeJarCopy();
       const audioArgs = (extra) => [
         ...baseArgs(),
+        ...jar.args,
         '--print', '%(title)s',
         ...extra,
         '-x', '--audio-format', 'mp3', '--audio-quality', '5',
@@ -206,12 +285,16 @@ async function downloadAudio(url, opts = {}) {
       ];
       let stdout;
       try {
-        ({ stdout } = await run(audioArgs([]), timeoutMs, log));
-      } catch (err) {
-        if (!/format is not available/i.test(err.message)) throw err;
-        // some tracks only expose audio via specific clients — try explicit picks
-        log('[yt-dlp] retrying audio with explicit bestaudio');
-        ({ stdout } = await run(audioArgs(['-f', 'bestaudio/best']), timeoutMs, log));
+        try {
+          ({ stdout } = await run(audioArgs([]), timeoutMs, log));
+        } catch (err) {
+          if (!/format is not available/i.test(err.message)) throw err;
+          // some tracks only expose audio via specific clients — try explicit picks
+          log('[yt-dlp] retrying audio with explicit bestaudio');
+          ({ stdout } = await run(audioArgs(['-f', 'bestaudio/best']), timeoutMs, log));
+        }
+      } finally {
+        dropJar(jar.jar);
       }
 
       const title = stdout.split('\n').map((s) => s.trim()).filter(Boolean).pop() || '';
@@ -232,8 +315,10 @@ async function downloadVideo(url, opts = {}) {
   return withSlot(async () => {
     const dir = fs.mkdtempSync(path.join(os.tmpdir(), 'maddix-video-'));
     try {
+      const jar = makeJarCopy();
       const videoArgs = (extra) => [
         ...baseArgs(),
+        ...jar.args,
         '--print', '%(title)s',
         ...extra,
         '--merge-output-format', 'mp4',
@@ -242,13 +327,17 @@ async function downloadVideo(url, opts = {}) {
       ];
       let stdout;
       try {
-        ({ stdout } = await run(videoArgs([
-          '-f', `bv*[height<=${maxHeight}][ext=mp4]+ba[ext=m4a]/bv*[height<=${maxHeight}]+ba/b[ext=mp4]/b`
-        ]), timeoutMs, log));
-      } catch (err) {
-        if (!/format is not available/i.test(err.message)) throw err;
-        log('[yt-dlp] retrying video with default format selection');
-        ({ stdout } = await run(videoArgs([]), timeoutMs, log));
+        try {
+          ({ stdout } = await run(videoArgs([
+            '-f', `bv*[height<=${maxHeight}][ext=mp4]+ba[ext=m4a]/bv*[height<=${maxHeight}]+ba/b[ext=mp4]/b`
+          ]), timeoutMs, log));
+        } catch (err) {
+          if (!/format is not available/i.test(err.message)) throw err;
+          log('[yt-dlp] retrying video with default format selection');
+          ({ stdout } = await run(videoArgs([]), timeoutMs, log));
+        }
+      } finally {
+        dropJar(jar.jar);
       }
 
       const title = stdout.split('\n').map((s) => s.trim()).filter(Boolean).pop() || '';
@@ -272,4 +361,4 @@ async function available() {
   }
 }
 
-module.exports = { downloadAudio, downloadVideo, available, cookiesStatus, BIN };
+module.exports = { downloadAudio, downloadVideo, available, cookiesStatus, findCookieFile, makeJarCopy, BIN };

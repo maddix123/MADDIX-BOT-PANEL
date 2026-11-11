@@ -1,0 +1,96 @@
+#!/usr/bin/env node
+/**
+ * Checks — without downloading anything — whether the YouTube downloader on this
+ * server can still get a real stream for a known video.
+ *
+ * Writes credentials/download-health.json, which the panel shows in
+ * Admin -> Bot Branding, so you find out the cookies died BEFORE a customer
+ * gets "download failed".
+ *
+ * Run manually:  node scripts/ytdlp-healthcheck.js
+ * Scheduled:     cron every 6 hours (see docs)
+ *
+ * The master cookie file is never handed to yt-dlp: a throwaway copy is used,
+ * because yt-dlp rewrites whatever file you pass to --cookies.
+ */
+const { spawnSync } = require('child_process');
+const fs = require('fs');
+const os = require('os');
+const path = require('path');
+
+const ROOT = path.resolve(__dirname, '..');
+const CRED = path.join(ROOT, 'credentials');
+const MASTER = path.join(CRED, 'youtube-cookies.txt');
+const OUT = path.join(CRED, 'download-health.json');
+const BIN = fs.existsSync('/usr/local/bin/yt-dlp-pot') ? '/usr/local/bin/yt-dlp-pot' : 'yt-dlp';
+const TEST_URL = process.env.HEALTH_TEST_URL || 'https://www.youtube.com/watch?v=dQw4w9WgXcQ';
+
+function write(result) {
+  try {
+    fs.mkdirSync(CRED, { recursive: true });
+    const tmp = OUT + '.tmp';
+    fs.writeFileSync(tmp, JSON.stringify(result, null, 2));
+    fs.renameSync(tmp, OUT);
+  } catch (_) {}
+  console.log(JSON.stringify(result));
+}
+
+function main() {
+  const started = Date.now();
+  const args = [
+    '-q', '--no-warnings', '--no-playlist', '--no-progress',
+    '--no-cache-dir', '--simulate', '--skip-download',
+    '--print', '%(title)s'
+  ];
+
+  let jar = null;
+  if (fs.existsSync(MASTER)) {
+    jar = path.join(os.tmpdir(), `maddix-health-${process.pid}.txt`);
+    try {
+      fs.copyFileSync(MASTER, jar);
+      fs.chmodSync(jar, 0o600);
+      args.push('--cookies', jar);
+    } catch (_) { jar = null; }
+  }
+
+  args.push(TEST_URL);
+
+  const res = spawnSync(BIN, args, {
+    timeout: 120000,
+    encoding: 'utf8',
+    env: { ...process.env, HOME: process.env.HOME || '/root', PATH: `/root/.deno/bin:${process.env.PATH || '/usr/local/bin:/usr/bin:/bin'}` }
+  });
+
+  if (jar) { try { fs.unlinkSync(jar); } catch (_) {} }
+
+  const stderr = (res.stderr || '').trim();
+  const stdout = (res.stdout || '').trim();
+  const took = Date.now() - started;
+
+  if (res.status === 0 && stdout) {
+    return write({
+      ok: true,
+      reason: 'ok',
+      title: stdout.split('\n').filter(Boolean).pop(),
+      checkedAt: new Date().toISOString(),
+      ms: took
+    });
+  }
+
+  let reason = 'error';
+  if (/Sign in to confirm|not a bot/i.test(stderr)) reason = 'cookies_expired';
+  else if (/HTTP Error 403/i.test(stderr)) reason = 'blocked';
+  else if (/Requested format is not available|SABR/i.test(stderr)) reason = 'no_formats';
+  else if (/Video unavailable/i.test(stderr)) reason = 'test_video_unavailable';
+
+  return write({
+    ok: false,
+    reason,
+    detail: (stderr.split('\n').filter(Boolean).pop() || '').slice(0, 300),
+    hasCookies: fs.existsSync(MASTER),
+    checkedAt: new Date().toISOString(),
+    ms: took
+  });
+}
+
+main();

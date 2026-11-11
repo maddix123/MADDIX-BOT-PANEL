@@ -24,19 +24,33 @@ const __dirname = path.dirname(__filename);
 // to the browser — the UI only learns whether they are present.
 const YT_COOKIE_FILE = path.resolve(__dirname, '../../credentials/youtube-cookies.txt');
 
+const DOWNLOAD_HEALTH_FILE = path.resolve(__dirname, '../../credentials/download-health.json');
+
 function youtubeCookiesStatus() {
   try {
     const st = fs.statSync(YT_COOKIE_FILE);
-    return { set: st.size > 32, bytes: st.size, updatedAt: st.mtime.toISOString() };
+    const txt = fs.readFileSync(YT_COOKIE_FILE, 'utf8');
+    // SID / __Secure-*PSID are the cookies that actually authenticate. If only the
+    // rotating analytics cookies are left, downloads will fail with a bot-check.
+    const hasLogin = /\t(SID|__Secure-1PSID|__Secure-3PSID)\t/.test(txt);
+    return { set: st.size > 32, hasLogin, bytes: st.size, updatedAt: st.mtime.toISOString() };
   } catch (_) {
-    return { set: false, bytes: 0, updatedAt: null };
+    return { set: false, hasLogin: false, bytes: 0, updatedAt: null };
+  }
+}
+
+function downloadHealth() {
+  try {
+    return JSON.parse(fs.readFileSync(DOWNLOAD_HEALTH_FILE, 'utf8'));
+  } catch (_) {
+    return null;
   }
 }
 
 router.get('/branding', authenticate, requireAdmin, async (req, res) => {
   try {
     const branding = await Branding.getBranding();
-    res.json({ branding, youtubeCookies: youtubeCookiesStatus() });
+    res.json({ branding, youtubeCookies: youtubeCookiesStatus(), downloadHealth: downloadHealth() });
   } catch (err) {
     res.status(500).json({ error: 'Failed to load branding' });
   }
@@ -104,10 +118,31 @@ router.put('/branding', authenticate, requireAdmin, async (req, res) => {
     // by publishing to the shared file that each bot watches.
     const published = publishBranding(branding);
 
-    res.json({ success: true, branding, published, youtubeCookies: youtubeCookiesStatus() });
+    res.json({ success: true, branding, published, youtubeCookies: youtubeCookiesStatus(), downloadHealth: downloadHealth() });
   } catch (err) {
     console.error('branding save error:', err);
     res.status(500).json({ error: 'Failed to save branding' });
+  }
+});
+
+// Run the downloader health-check on demand (Admin -> "Test now").
+router.post('/downloads/test', authenticate, requireAdmin, async (req, res) => {
+  try {
+    const script = path.resolve(__dirname, '../../scripts/ytdlp-healthcheck.js');
+    const { execFile } = await import('child_process');
+    const out = await new Promise((resolve) => {
+      execFile(process.execPath, [script], { timeout: 150000, env: { ...process.env } },
+        (_err, stdout, stderr) => resolve({ stdout: String(stdout || ''), stderr: String(stderr || '') }));
+    });
+    const line = out.stdout.trim().split('\n').filter(Boolean).pop();
+    let parsed = null;
+    try { parsed = JSON.parse(line); } catch (_) {}
+    res.json({
+      health: parsed || downloadHealth(),
+      raw: (out.stderr || '').slice(-400)
+    });
+  } catch (err) {
+    res.status(500).json({ error: `Health check failed: ${err.message}` });
   }
 });
 

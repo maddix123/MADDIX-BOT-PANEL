@@ -35,7 +35,10 @@ const brandingSchema = new mongoose.Schema({
   promoIcon: { type: String, default: '▶️', trim: true },
   // Send text replies as a card with two buttons (View Channel + promo link)
   // instead of only the channel CTA. Admin can switch it off from the panel.
-  promoAsButton: { type: Boolean, default: true },
+  // OFF by default: some WhatsApp builds silently drop interactive messages sent
+  // from a linked device, which looks like "the bot stopped replying". Turn it on
+  // only after `.btntest` proves your account renders the buttons.
+  promoAsButton: { type: Boolean, default: false },
   promoUrl: { type: String, default: 'https://www.youtube.com/@SingAgainABC', trim: true },
   groupLink: {
     type: String,

@@ -452,8 +452,9 @@ async function loadBranding() {
       headers: { 'Authorization': `Bearer ${token}` }
     });
     if (!res.ok) throw new Error('Failed to load branding');
-    const { branding, youtubeCookies } = await res.json();
+    const { branding, youtubeCookies, downloadHealth: health } = await res.json();
     renderCookiesStatus(youtubeCookies);
+    renderDownloadHealth(health);
     document.getElementById('brand-bot-name').value = branding.botName || '';
     document.getElementById('brand-bot-owner').value = branding.botOwner || '';
     document.getElementById('brand-owner-number').value = branding.ownerNumber || '';
@@ -475,11 +476,53 @@ async function loadBranding() {
 function renderCookiesStatus(info) {
   const el = document.getElementById('yt-cookies-status');
   if (!el) return;
-  if (info && info.set) {
-    el.innerHTML = `Status: <span style="color:#7ee2a8;">cookies on file</span> ` +
-      `(${(info.bytes / 1024).toFixed(1)} KB, updated ${new Date(info.updatedAt).toLocaleString()})`;
+  if (info && info.set && info.hasLogin) {
+    el.innerHTML = `Cookies: <span style="color:#7ee2a8;">login cookies on file</span> ` +
+      `(${(info.bytes / 1024).toFixed(1)} KB, saved ${new Date(info.updatedAt).toLocaleString()})`;
+  } else if (info && info.set) {
+    el.innerHTML = `Cookies: <span style="color:#ffd479;">incomplete — the login cookies (SID / __Secure-*PSID) are gone.</span> ` +
+      `Re-export cookies.txt and save it again.`;
   } else {
-    el.innerHTML = `Status: <span style="color:#ffb4a2;">no cookies</span> — .song /.video will mostly fail`;
+    el.innerHTML = `Cookies: <span style="color:#ffb4a2;">none on file</span> — .song /.video will fail`;
+  }
+}
+
+function renderDownloadHealth(h) {
+  const el = document.getElementById('yt-health-status');
+  if (!el) return;
+  if (!h) { el.textContent = 'Downloader: not checked yet'; return; }
+  const when = h.checkedAt ? new Date(h.checkedAt).toLocaleString() : '?';
+  if (h.ok) {
+    el.innerHTML = `Downloader: <span style="color:#7ee2a8;">working</span> (checked ${when})`;
+  } else {
+    const why = {
+      cookies_expired: 'cookies expired — export a fresh cookies.txt',
+      blocked: 'YouTube is blocking this server IP',
+      no_formats: 'no downloadable stream served',
+      test_video_unavailable: 'test video unavailable'
+    }[h.reason] || h.reason || 'failed';
+    el.innerHTML = `Downloader: <span style="color:#ffb4a2;">not working</span> — ${why} (checked ${when})`;
+  }
+}
+
+async function testDownloader() {
+  const btn = document.getElementById('yt-test-btn');
+  if (btn) { btn.disabled = true; btn.textContent = 'Testing… (up to 2 min)'; }
+  try {
+    const res = await fetch(`${API_URL}/admin/downloads/test`, {
+      method: 'POST',
+      headers: { 'Authorization': `Bearer ${token}` }
+    });
+    const data = await res.json();
+    if (!res.ok) throw new Error(data.error || 'Test failed');
+    renderDownloadHealth(data.health);
+    showToast(data.health && data.health.ok ? 'success' : 'error',
+      data.health && data.health.ok ? 'Downloads working' : 'Downloads failing',
+      data.health && data.health.ok ? 'A real stream was fetched from YouTube.' : (data.health.detail || 'See status line'));
+  } catch (err) {
+    showToast('error', 'Error', err.message);
+  } finally {
+    if (btn) { btn.disabled = false; btn.textContent = 'Test downloader now'; }
   }
 }
 

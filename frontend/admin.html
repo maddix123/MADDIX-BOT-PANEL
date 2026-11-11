@@ -142,7 +142,11 @@
           &ldquo;Get cookies.txt LOCALLY&rdquo;), then save. The file is stored <code>0600</code> on the server,
           never inside the database, and never shown again.
         </p>
-        <div id="yt-cookies-status" style="font-size:13px;margin-bottom:8px;opacity:.85;">Status: checking…</div>
+        <div id="yt-cookies-status" style="font-size:13px;margin-bottom:4px;opacity:.9;">Status: checking…</div>
+        <div id="yt-health-status" style="font-size:13px;margin-bottom:8px;opacity:.9;">Downloader: not checked yet</div>
+        <div style="margin:0 0 8px;">
+          <button class="btn" onclick="testDownloader()" id="yt-test-btn">Test downloader now</button>
+        </div>
         <textarea id="brand-yt-cookies" rows="4" placeholder="# Netscape HTTP Cookie File&#10;.youtube.com	TRUE	/	TRUE	...	" style="width:100%;font-family:monospace;font-size:12px;background:#0f1117;color:#d7e2ee;border:1px solid #2a2f3a;border-radius:8px;padding:8px;"></textarea>
         <div style="margin-top:10px;display:flex;gap:8px;">
           <button class="btn btn-primary" onclick="saveYoutubeCookies()">Save cookies</button>
