@@ -41,6 +41,8 @@ const brandingSchema = new mongoose.Schema({
   promoAsButton: { type: Boolean, default: false },
   // .song / .video delivery: a real file with its proper name, or the inline player.
   songAsDocument: { type: Boolean, default: true },
+  // .song speed policy: true = SoundCloud/Audius first (2-4 s), false = YouTube first (10-15 s).
+  preferFastSongs: { type: Boolean, default: true },
   promoUrl: { type: String, default: 'https://www.youtube.com/@SingAgainABC', trim: true },
   groupLink: {
     type: String,

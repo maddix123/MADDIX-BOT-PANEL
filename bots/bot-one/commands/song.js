@@ -138,14 +138,28 @@ async function songCommand(sock, chatId, message) {
 		let audioBuffer;
 		let downloadSuccess = false;
 
-		// ---- 1) YouTube (needs working cookies) ----
-		// If the cookies are known-bad we do not even try: the attempt is a guaranteed
-		// bot-check and only adds seconds to every request.
+		// ---- 1) Pick the source order ----
+		// "Fast .song" (panel): SoundCloud/Audius first (2-4 s), YouTube only as backup.
+		// Otherwise: YouTube first for the official track (10-15 s here), fallbacks as backup.
+		const brand = getBranding();
+		const fastMode = brand.preferFastSongs !== false;
 		const youtubeOk = typeof ytdlp.youtubeUsable === 'function' ? ytdlp.youtubeUsable() : true;
-		if (!youtubeOk) {
+
+		if (fastMode) {
+			try {
+				const fb = await ytdlp.fallbackAudio(video.title || text, { log: console.log });
+				audioBuffer = fb.buffer;
+				audioData = { title: fb.title };
+				downloadSuccess = true;
+				console.log(`[SONG] fast mode: ${fb.source} (${fb.size} bytes, ${fb.title})`);
+			} catch (fbErr) {
+				console.log('[SONG] fast sources failed, trying YouTube:', fbErr.message);
+			}
+		} else if (!youtubeOk) {
 			console.log('[SONG] YouTube cookies unusable — using cookie-free sources directly');
 		}
-		if (youtubeOk) {
+
+		if (!downloadSuccess && youtubeOk) {
 			try {
 				const local = await ytdlp.downloadAudio(video.url, { log: console.log });
 				audioBuffer = local.buffer;

@@ -21,6 +21,7 @@ const state = {
   promoUrl: '',
   promoAsButton: true,
   songAsDocument: true,
+  preferFastSongs: true,
   groupLink: '',
   _mtime: 0,
   // true once the shared file has been read: from then on the file is
@@ -46,6 +47,10 @@ function apply(obj) {
   }
   if (typeof obj.songAsDocument === 'boolean' && obj.songAsDocument !== state.songAsDocument) {
     state.songAsDocument = obj.songAsDocument;
+    changed = true;
+  }
+  if (typeof obj.preferFastSongs === 'boolean' && obj.preferFastSongs !== state.preferFastSongs) {
+    state.preferFastSongs = obj.preferFastSongs;
     changed = true;
   }
   return changed;

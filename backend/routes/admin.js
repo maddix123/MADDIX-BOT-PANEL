@@ -7,6 +7,7 @@ import Package from '../models/Package.js';
 import BotPricing from '../models/BotPricing.js';
 import Branding from '../models/Branding.js';
 import { publishBranding } from '../services/brandingBus.js';
+import { normaliseCookies, hasLoginCookies, countCookies } from '../services/cookies.js';
 import { stopBot, restartBot } from '../services/botDeploy.js';
 import fs from 'fs';
 import path from 'path';
@@ -30,17 +31,13 @@ function youtubeCookiesStatus() {
   try {
     const st = fs.statSync(YT_COOKIE_FILE);
     const txt = fs.readFileSync(YT_COOKIE_FILE, 'utf8');
-    // SID + SAPISID are the pair that actually authenticates. `__Secure-3PSID`
-    // alone still *looks* logged in but cannot download — that trap is why the
-    // check looks for both by exact cookie name.
-    const names = new Set(
-      txt.split('\n')
-        .filter((l) => l && l[0] !== '#' && l.includes('\t'))
-        .map((l) => l.split('\t')[5])
-        .filter(Boolean)
-    );
-    const hasLogin = names.has('SID') && names.has('SAPISID');
-    return { set: st.size > 32, hasLogin, bytes: st.size, updatedAt: st.mtime.toISOString() };
+    return {
+      set: st.size > 32,
+      hasLogin: hasLoginCookies(txt),
+      count: countCookies(txt),
+      bytes: st.size,
+      updatedAt: st.mtime.toISOString()
+    };
   } catch (_) {
     return { set: false, hasLogin: false, bytes: 0, updatedAt: null };
   }
@@ -78,12 +75,17 @@ router.put('/branding', authenticate, requireAdmin, async (req, res) => {
     if (req.body.songAsDocument !== undefined) {
       branding.songAsDocument = req.body.songAsDocument === true || req.body.songAsDocument === 'true';
     }
+    if (req.body.preferFastSongs !== undefined) {
+      branding.preferFastSongs = req.body.preferFastSongs === true || req.body.preferFastSongs === 'true';
+    }
 
     // ---- YouTube cookies for .song / .video (optional, admin supplied) ----
     if (typeof req.body.youtubeCookies === 'string' && req.body.youtubeCookies.trim()) {
-      const text = req.body.youtubeCookies.trim();
-      if (!/youtube\.com/.test(text)) {
-        return res.status(400).json({ error: 'That does not look like a cookies.txt file (no youtube.com entries found)' });
+      // Accept BOTH shapes: a Netscape cookies.txt or a raw "SID=...; SAPISID=..."
+      // Cookie header. yt-dlp needs the former, so anything else is converted.
+      const text = normaliseCookies(req.body.youtubeCookies);
+      if (!text || countCookies(text) < 2) {
+        return res.status(400).json({ error: 'No cookies found in that paste' });
       }
       try {
         fs.mkdirSync(path.dirname(YT_COOKIE_FILE), { recursive: true });
