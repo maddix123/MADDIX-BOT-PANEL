@@ -39,6 +39,8 @@ const brandingSchema = new mongoose.Schema({
   // from a linked device, which looks like "the bot stopped replying". Turn it on
   // only after `.btntest` proves your account renders the buttons.
   promoAsButton: { type: Boolean, default: false },
+  // .song / .video delivery: a real file with its proper name, or the inline player.
+  songAsDocument: { type: Boolean, default: true },
   promoUrl: { type: String, default: 'https://www.youtube.com/@SingAgainABC', trim: true },
   groupLink: {
     type: String,

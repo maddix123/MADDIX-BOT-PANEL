@@ -75,6 +75,9 @@ router.put('/branding', authenticate, requireAdmin, async (req, res) => {
     if (req.body.promoAsButton !== undefined) {
       branding.promoAsButton = req.body.promoAsButton === true || req.body.promoAsButton === 'true';
     }
+    if (req.body.songAsDocument !== undefined) {
+      branding.songAsDocument = req.body.songAsDocument === true || req.body.songAsDocument === 'true';
+    }
 
     // ---- YouTube cookies for .song / .video (optional, admin supplied) ----
     if (typeof req.body.youtubeCookies === 'string' && req.body.youtubeCookies.trim()) {

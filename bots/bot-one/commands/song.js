@@ -4,6 +4,7 @@ const fs = require('fs');
 const path = require('path');
 const { toAudio } = require('../lib/converter');
 const ytdlp = require('../lib/ytdlp');
+const { getBranding } = require('../lib/liveBranding');
 
 const AXIOS_DEFAULTS = {
 	timeout: 60000,
@@ -66,6 +67,23 @@ async function getOkatsuDownloadByUrl(youtubeUrl) {
 		};
 	}
 	throw new Error('Okatsu ytmp3 returned no download');
+}
+
+/**
+ * WhatsApp renames audio files to AUD-20251111-WA0001.mp3 when they arrive as
+ * audio. Sending the same bytes as a document keeps the real filename, which is
+ * what you asked for: "Shape of You.mp3", not "AUD-…".
+ */
+function safeSongName(title) {
+    let n = String(title || 'song')
+        .replace(/[\\/:*?"<>|\r\n\t]+/g, ' ')
+        .replace(/\s+/g, ' ')
+        .replace(/^[\s.\-]+|[\s.\-]+$/g, '')
+        .trim();
+    // keep letters, digits and ordinary punctuation from any script; drop emoji
+    n = n.replace(/[^\p{L}\p{N}\p{M} .,&'()!\-]/gu, '').replace(/\s+/g, ' ').trim();
+    if (n.length > 90) n = n.slice(0, 90).trim();
+    return n || 'song';
 }
 
 async function songCommand(sock, chatId, message) {
@@ -237,13 +255,29 @@ async function songCommand(sock, chatId, message) {
 			}
 		}
 
-		// Send buffer as MP3
-		await sock.sendMessage(chatId, {
-			audio: finalBuffer,
-			mimetype: finalMimetype,
-			fileName: `${(audioData.title || video.title || 'song').replace(/[^\w\s-]/g, '')}.${finalExtension}`,
-			ptt: false
-		}, { quoted: message });
+		// ---- Deliver the file ----
+		// Default: as a DOCUMENT so WhatsApp keeps the real name ("Shape of You.mp3")
+		// instead of renaming it to AUD-20251111-WA0001.mp3. The panel can switch this
+		// back to the inline player with "Send .song as a file (MP3)".
+		const songTitle = audioData.title || video.title || 'song';
+		const fileName = `${safeSongName(songTitle)}.${finalExtension}`;
+		const asDocument = getBranding().songAsDocument !== false;
+
+		if (asDocument) {
+			await sock.sendMessage(chatId, {
+				document: finalBuffer,
+				mimetype: 'audio/mpeg',
+				fileName,
+				caption: `🎵 *${songTitle}*`
+			}, { quoted: message });
+		} else {
+			await sock.sendMessage(chatId, {
+				audio: finalBuffer,
+				mimetype: finalMimetype,
+				fileName,
+				ptt: false
+			}, { quoted: message });
+		}
 
 		// Cleanup: Delete temp files created during conversion
 		try {

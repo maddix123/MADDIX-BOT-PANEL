@@ -465,6 +465,7 @@ async function loadBranding() {
     document.getElementById('brand-promo-label').value = branding.promoLabel || '';
     document.getElementById('brand-promo-icon').value = branding.promoIcon || '';
     document.getElementById('brand-promo-button').checked = branding.promoAsButton !== false;
+    document.getElementById('brand-song-document').checked = branding.songAsDocument !== false;
     document.getElementById('brand-promo-url').value = branding.promoUrl || '';
     document.getElementById('brand-group-link').value = branding.groupLink || '';
     updatePromoPreview();
@@ -576,6 +577,7 @@ async function saveBranding() {
     promoLabel: document.getElementById('brand-promo-label').value.trim(),
     promoIcon: document.getElementById('brand-promo-icon').value.trim(),
     promoAsButton: document.getElementById('brand-promo-button').checked,
+    songAsDocument: document.getElementById('brand-song-document').checked,
     promoUrl: document.getElementById('brand-promo-url').value.trim(),
     groupLink: document.getElementById('brand-group-link').value.trim()
   };
