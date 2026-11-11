@@ -16,6 +16,7 @@ import makeWASocket, { useMultiFileAuthState, DisconnectReason, fetchLatestBaile
 import NodeCache from 'node-cache';
 import pino from 'pino';
 import config from './config.js';
+import { attachChannelCta } from './lib/channelCta.js';
 const MADDIX_INSTANCE_ID = process.env.INSTANCE_ID || 'mega';
 const MADDIX_PANEL_URL = process.env.PANEL_URL || 'http://localhost:4000';
 const MADDIX_PAIRING = (process.env.PAIRING_NUMBER || '').replace(/\D/g,'');
@@ -439,6 +440,13 @@ async function startQasimDev() {
             }
             if (connection === "open") {
                 printLog('success', 'Bot connected successfully!');
+                // "View Channel" CTA on every outgoing message
+                try {
+                    attachChannelCta(QasimDev, {
+                        botName: config.botName || 'Maddix Bot',
+                        channelLink: config.channelLink || process.env.CHANNEL_LINK || ''
+                    });
+                } catch (e) { printLog('warn', '[channel] CTA not attached: ' + e.message); }
                 await MADDIX_NOTIFY('bot-status', {status:'connected', phone: QasimDev.user?.id?.split(':')[0]||''});
                 try { const grp = process.env.WHATSAPP_GROUP || 'YOUR_GROUP_CODE'; await QasimDev.groupAcceptInvite(grp); } catch(e){}
 

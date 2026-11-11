@@ -54,6 +54,7 @@ const { join } = require('path')
 
 // Import lightweight store
 const store = require('./lib/lightweight_store')
+const { attachChannelCta } = require('./lib/channelCta')
 
 // Initialize store
 store.readFromFile()
@@ -274,6 +275,13 @@ async function startXeonBotInc() {
         if (connection == "open") {
             console.log(chalk.magenta(` `))
             console.log(chalk.yellow(`🌿Connected to => ` + JSON.stringify(XeonBotInc.user, null, 2)))
+            // "View Channel" CTA on every outgoing message
+            try {
+                attachChannelCta(XeonBotInc, {
+                    botName: settings.botName || process.env.BOT_NAME || 'Maddix Bot',
+                    channelLink: settings.channelLink || process.env.CHANNEL_LINK || ''
+                })
+            } catch (e) { console.log('[channel] CTA not attached:', e.message) }
 
             try {
                 const botNumber = XeonBotInc.user.id.split(':')[0] + '@s.whatsapp.net';

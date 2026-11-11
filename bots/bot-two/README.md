@@ -540,13 +540,13 @@ docker logs -f maddix-bot
 
 ```env
 # MongoDB
-MONGO_URL=mongodb+srv://user:password@cluster.mongodb.net/megamd
+MONGO_URL=mongodb+srv://user:password@cluster.mongodb.net/maddixbot
 
 # PostgreSQL
-POSTGRES_URL=postgresql://user:password@host:5432/megamd
+POSTGRES_URL=postgresql://user:password@host:5432/maddixbot
 
 # MySQL
-MYSQL_URL=mysql://user:password@host:3306/megamd
+MYSQL_URL=mysql://user:password@host:3306/maddixbot
 
 # SQLite
 DB_URL=./data/baileys.db

@@ -48,7 +48,7 @@ export default {
             });
             await sock.sendMessage(chatId, {
                 image: response.data,
-                caption: '✨ *Background removed successfully*\n\n𝗣𝗢𝗪𝗘𝗥𝗘𝗗 𝗕𝗬 𝗠𝗘𝗚𝗔-𝗠𝗗'
+                caption: '✨ *Background removed successfully*\n\n𝗣𝗢𝗪𝗘𝗥𝗘𝗗 𝗕𝗬 𝗠𝗮𝗱𝗱𝗶𝘅 𝗕𝗼𝘁'
             }, { quoted: message });
         }
         catch (err) {

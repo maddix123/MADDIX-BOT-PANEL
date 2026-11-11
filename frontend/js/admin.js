@@ -459,6 +459,7 @@ async function loadBranding() {
     document.getElementById('brand-packname').value = branding.packname || '';
     document.getElementById('brand-author').value = branding.author || '';
     document.getElementById('brand-channel-link').value = branding.channelLink || '';
+    document.getElementById('brand-channel-jid').value = branding.channelJid || '';
     document.getElementById('brand-group-link').value = branding.groupLink || '';
   } catch (err) {
     showToast('error', 'Error', err.message);
@@ -473,6 +474,7 @@ async function saveBranding() {
     packname: document.getElementById('brand-packname').value.trim(),
     author: document.getElementById('brand-author').value.trim(),
     channelLink: document.getElementById('brand-channel-link').value.trim(),
+    channelJid: document.getElementById('brand-channel-jid').value.trim(),
     groupLink: document.getElementById('brand-group-link').value.trim()
   };
   try {

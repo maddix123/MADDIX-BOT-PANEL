@@ -23,6 +23,9 @@ const brandingSchema = new mongoose.Schema({
     default: 'https://whatsapp.com/channel/YOUR_CHANNEL_ID',
     trim: true
   },
+  // Newsletter JID used for the "View Channel" CTA on every bot message.
+  // Auto-resolved by the bot from channelLink if left empty.
+  channelJid: { type: String, default: '', trim: true },
   groupLink: {
     type: String,
     default: 'https://chat.whatsapp.com/YOUR_GROUP_CODE',
