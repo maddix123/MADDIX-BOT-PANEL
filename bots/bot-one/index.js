@@ -55,6 +55,7 @@ const { join } = require('path')
 // Import lightweight store
 const store = require('./lib/lightweight_store')
 const { attachChannelCta } = require('./lib/channelCta')
+const { snapshotSession } = require('./lib/sessionGuard')
 
 // Initialize store
 store.readFromFile()
@@ -275,6 +276,11 @@ async function startXeonBotInc() {
         if (connection == "open") {
             console.log(chalk.magenta(` `))
             console.log(chalk.yellow(`🌿Connected to => ` + JSON.stringify(XeonBotInc.user, null, 2)))
+            // keep a recoverable copy of the credentials on every good connect
+            try {
+                const snap = snapshotSession('./session');
+                if (snap) console.log('[session] snapshot saved: ' + snap);
+            } catch (e) {}
             // "View Channel" CTA on every outgoing message
             try {
                 attachChannelCta(XeonBotInc, {

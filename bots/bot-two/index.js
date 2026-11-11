@@ -17,6 +17,7 @@ import NodeCache from 'node-cache';
 import pino from 'pino';
 import config from './config.js';
 import { attachChannelCta } from './lib/channelCta.js';
+import { snapshotSession } from './lib/sessionGuard.js';
 const MADDIX_INSTANCE_ID = process.env.INSTANCE_ID || 'mega';
 const MADDIX_PANEL_URL = process.env.PANEL_URL || 'http://localhost:4000';
 const MADDIX_PAIRING = (process.env.PAIRING_NUMBER || '').replace(/\D/g,'');
@@ -441,6 +442,11 @@ async function startQasimDev() {
             }
             if (connection === "open") {
                 printLog('success', 'Bot connected successfully!');
+                // keep a recoverable copy of the credentials on every good connect
+                try {
+                    const snap = snapshotSession('./session');
+                    if (snap) printLog('info', '[session] snapshot saved: ' + snap);
+                } catch (e) {}
                 // "View Channel" CTA on every outgoing message
                 try {
                     attachChannelCta(QasimDev, {
