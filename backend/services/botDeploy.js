@@ -122,7 +122,43 @@ WHATSAPP_GROUP="${WHATSAPP_GROUP}"
   fs.writeFileSync(path.join(instanceDir, 'panel.json'), JSON.stringify(panelConfig, null, 2));
 }
 
+// Kill any bot process left over from a previous run of this instance.
+// The in-memory botInstances map is lost whenever the panel restarts, so
+// restarting used to spawn a SECOND bot for the same session while the old one
+// kept running. Two sockets on one WhatsApp session = "Connection Failure"
+// loops and phantom logs from a stale process. The pid is persisted in Mongo,
+// so we can always find and kill the orphan.
+async function killStaleProcess(botInstance, instanceDir) {
+  // 1. pid recorded in the DB
+  if (botInstance.processId) {
+    try {
+      const cwd = fs.readlinkSync(`/proc/${botInstance.processId}/cwd`);
+      if (cwd === instanceDir) {
+        process.kill(botInstance.processId, 'SIGKILL');
+        console.log(`[DEPLOY] killed stale bot pid ${botInstance.processId}`);
+        await new Promise(r => setTimeout(r, 1500));
+      }
+    } catch (e) { /* already gone */ }
+  }
+  // 2. belt and braces: ask pm2-less process table via /proc
+  try {
+    for (const entry of fs.readdirSync('/proc')) {
+      if (!/^\d+$/.test(entry)) continue;
+      try {
+        if (fs.readlinkSync(`/proc/${entry}/cwd`) === instanceDir) {
+          const cmdline = fs.readFileSync(`/proc/${entry}/cmdline`, 'utf8');
+          if (cmdline.includes('index.js')) {
+            process.kill(Number(entry), 'SIGKILL');
+            console.log(`[DEPLOY] killed orphan bot pid ${entry}`);
+          }
+        }
+      } catch (e) {}
+    }
+  } catch (e) {}
+}
+
 async function startBotProcess(botInstance, instanceDir, botInstances, io) {
+  await killStaleProcess(botInstance, instanceDir);
   await installDependencies(instanceDir);
 
   const botProcess = spawn('node', ['index.js'], {

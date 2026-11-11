@@ -7,7 +7,7 @@ async function helpCommand(sock, chatId, message) {
 ╔═══════════════════╗
    *🤖 ${settings.botName || 'Maddix Bot-MD'}*  
    Version: *${settings.version || '3.0.0'}*
-   by ${settings.botOwner || 'Mr Unique Hacker'}
+   by ${settings.botOwner || 'maddix pro'}
    YT : ${global.ytch}
 ╚═══════════════════╝
 
@@ -252,7 +252,7 @@ Join our channel for updates:`;
                     isForwarded: true,
                     forwardedNewsletterMessageInfo: {
                         newsletterJid: '120363161513685998@newsletter',
-                        newsletterName: 'Maddix Bot by Mr Unique Hacker',
+                        newsletterName: 'Maddix Bot by maddix pro',
                         serverMessageId: -1
                     } 
                 }
