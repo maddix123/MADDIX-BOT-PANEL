@@ -120,6 +120,24 @@
           <button class="btn btn-primary" onclick="saveBranding()" style="margin-top:12px;">Save Branding</button>
         </div>
       </div>
+
+      <!-- YouTube cookies: required because YouTube blocks datacenter IPs -->
+      <div style="background:#1b1d24;border:1px solid #333a46;border-radius:10px;padding:14px;margin-top:18px;">
+        <h3 style="margin:0 0 6px;font-size:15px;">YouTube cookies <span style="opacity:.6;font-size:12px;">(makes .song and .video work)</span></h3>
+        <p style="opacity:.75;font-size:13px;margin:0 0 10px;">
+          YouTube refuses downloads from servers unless they carry account cookies &mdash; that is what produces
+          &ldquo;Download blocked&rdquo; / &ldquo;Sign in to confirm you&rsquo;re not a bot&rdquo;.
+          Paste a <code>cookies.txt</code> exported while logged in to YouTube (browser extension
+          &ldquo;Get cookies.txt LOCALLY&rdquo;), then save. The file is stored <code>0600</code> on the server,
+          never inside the database, and never shown again.
+        </p>
+        <div id="yt-cookies-status" style="font-size:13px;margin-bottom:8px;opacity:.85;">Status: checking…</div>
+        <textarea id="brand-yt-cookies" rows="4" placeholder="# Netscape HTTP Cookie File&#10;.youtube.com	TRUE	/	TRUE	...	" style="width:100%;font-family:monospace;font-size:12px;background:#0f1117;color:#d7e2ee;border:1px solid #2a2f3a;border-radius:8px;padding:8px;"></textarea>
+        <div style="margin-top:10px;display:flex;gap:8px;">
+          <button class="btn btn-primary" onclick="saveYoutubeCookies()">Save cookies</button>
+          <button class="btn" onclick="clearYoutubeCookies()">Remove cookies</button>
+        </div>
+      </div>
     </div>
 
     <!-- Existing sections -->

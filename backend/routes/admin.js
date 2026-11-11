@@ -20,10 +20,23 @@ const __dirname = path.dirname(__filename);
 // ==================== BOT BRANDING (admin-settable) ====================
 // These are injected as env vars into every bot instance on deploy/restart,
 // so the admin controls the bot name, owner and WhatsApp channel from here.
+// YouTube cookies live on disk (0600) and are never stored in Mongo or sent back
+// to the browser — the UI only learns whether they are present.
+const YT_COOKIE_FILE = path.resolve(__dirname, '../../credentials/youtube-cookies.txt');
+
+function youtubeCookiesStatus() {
+  try {
+    const st = fs.statSync(YT_COOKIE_FILE);
+    return { set: st.size > 32, bytes: st.size, updatedAt: st.mtime.toISOString() };
+  } catch (_) {
+    return { set: false, bytes: 0, updatedAt: null };
+  }
+}
+
 router.get('/branding', authenticate, requireAdmin, async (req, res) => {
   try {
     const branding = await Branding.getBranding();
-    res.json({ branding });
+    res.json({ branding, youtubeCookies: youtubeCookiesStatus() });
   } catch (err) {
     res.status(500).json({ error: 'Failed to load branding' });
   }
@@ -36,6 +49,24 @@ router.put('/branding', authenticate, requireAdmin, async (req, res) => {
 
     for (const field of allowed) {
       if (req.body[field] !== undefined) branding[field] = String(req.body[field]).trim();
+    }
+
+    // ---- YouTube cookies for .song / .video (optional, admin supplied) ----
+    if (typeof req.body.youtubeCookies === 'string' && req.body.youtubeCookies.trim()) {
+      const text = req.body.youtubeCookies.trim();
+      if (!/youtube\.com/.test(text)) {
+        return res.status(400).json({ error: 'That does not look like a cookies.txt file (no youtube.com entries found)' });
+      }
+      try {
+        fs.mkdirSync(path.dirname(YT_COOKIE_FILE), { recursive: true });
+        fs.writeFileSync(YT_COOKIE_FILE, text.endsWith('\n') ? text : text + '\n', { mode: 0o600 });
+        fs.chmodSync(YT_COOKIE_FILE, 0o600);
+      } catch (err) {
+        return res.status(500).json({ error: `Could not save cookies: ${err.message}` });
+      }
+    }
+    if (req.body.youtubeCookiesClear === true) {
+      try { fs.unlinkSync(YT_COOKIE_FILE); } catch (_) {}
     }
 
     // Light validation: links must be http(s) so they can't inject junk into the UI
@@ -69,7 +100,7 @@ router.put('/branding', authenticate, requireAdmin, async (req, res) => {
     // by publishing to the shared file that each bot watches.
     const published = publishBranding(branding);
 
-    res.json({ success: true, branding, published });
+    res.json({ success: true, branding, published, youtubeCookies: youtubeCookiesStatus() });
   } catch (err) {
     console.error('branding save error:', err);
     res.status(500).json({ error: 'Failed to save branding' });

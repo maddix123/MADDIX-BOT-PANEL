@@ -452,7 +452,8 @@ async function loadBranding() {
       headers: { 'Authorization': `Bearer ${token}` }
     });
     if (!res.ok) throw new Error('Failed to load branding');
-    const { branding } = await res.json();
+    const { branding, youtubeCookies } = await res.json();
+    renderCookiesStatus(youtubeCookies);
     document.getElementById('brand-bot-name').value = branding.botName || '';
     document.getElementById('brand-bot-owner').value = branding.botOwner || '';
     document.getElementById('brand-owner-number').value = branding.ownerNumber || '';
@@ -465,6 +466,52 @@ async function loadBranding() {
     document.getElementById('brand-promo-url').value = branding.promoUrl || '';
     document.getElementById('brand-group-link').value = branding.groupLink || '';
     updatePromoPreview();
+  } catch (err) {
+    showToast('error', 'Error', err.message);
+  }
+}
+
+function renderCookiesStatus(info) {
+  const el = document.getElementById('yt-cookies-status');
+  if (!el) return;
+  if (info && info.set) {
+    el.innerHTML = `Status: <span style="color:#7ee2a8;">cookies on file</span> ` +
+      `(${(info.bytes / 1024).toFixed(1)} KB, updated ${new Date(info.updatedAt).toLocaleString()})`;
+  } else {
+    el.innerHTML = `Status: <span style="color:#ffb4a2;">no cookies</span> — .song /.video will mostly fail`;
+  }
+}
+
+async function putBranding(payload) {
+  const res = await fetch(`${API_URL}/admin/branding`, {
+    method: 'PUT',
+    headers: { 'Authorization': `Bearer ${token}`, 'Content-Type': 'application/json' },
+    body: JSON.stringify(payload)
+  });
+  const data = await res.json();
+  if (!res.ok) throw new Error(data.error || 'Failed to save');
+  return data;
+}
+
+async function saveYoutubeCookies() {
+  const box = document.getElementById('brand-yt-cookies');
+  const text = (box.value || '').trim();
+  if (!text) return showToast('error', 'Nothing to save', 'Paste the contents of cookies.txt first');
+  try {
+    const data = await putBranding({ youtubeCookies: text });
+    renderCookiesStatus(data.youtubeCookies);
+    box.value = '';
+    showToast('success', 'Cookies saved', '.song and .video can now download from YouTube');
+  } catch (err) {
+    showToast('error', 'Error', err.message);
+  }
+}
+
+async function clearYoutubeCookies() {
+  try {
+    const data = await putBranding({ youtubeCookiesClear: true });
+    renderCookiesStatus(data.youtubeCookies);
+    showToast('success', 'Cookies removed', 'Downloads will fall back to the public APIs');
   } catch (err) {
     showToast('error', 'Error', err.message);
   }

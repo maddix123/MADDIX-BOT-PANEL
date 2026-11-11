@@ -69,6 +69,7 @@ async function getOkatsuDownloadByUrl(youtubeUrl) {
 }
 
 async function songCommand(sock, chatId, message) {
+    let needsCookies = false;
     try {
         // The dispatcher passes the whole message, so ".song <arg>" arrives with
         // the command still attached. Strip it, otherwise the YouTube URL handed
@@ -84,6 +85,19 @@ async function songCommand(sock, chatId, message) {
         const link = text.match(/https?:\/\/(?:www\.|m\.)?(?:youtube\.com|youtu\.be)\/[^\s]+/i);
         if (link) {
 			video = { url: link[0] };
+			// A bare link carries no title/thumbnail, which used to print
+			// "Downloading: *undefined*". Fill both in cheaply.
+			try {
+				const id = (link[0].match(/(?:v=|youtu\.be\/|shorts\/|embed\/)([A-Za-z0-9_-]{11})/) || [])[1];
+				if (id) {
+					video.thumbnail = `https://i.ytimg.com/vi/${id}/sddefault.jpg`;
+					const info = await yts({ videoId: id });
+					if (info && info.title) {
+						video.title = info.title;
+						video.timestamp = info.timestamp || info.duration?.timestamp || '';
+					}
+				}
+			} catch (_) { /* cosmetic only — never block the download */ }
         } else {
 			const search = await yts(text);
 			if (!search || !search.videos.length) {
@@ -96,7 +110,8 @@ async function songCommand(sock, chatId, message) {
         // Inform user
         await sock.sendMessage(chatId, {
             image: { url: video.thumbnail },
-            caption: `🎵 Downloading: *${video.title}*\n⏱ Duration: ${video.timestamp}`
+            caption: `🎵 Downloading: *${video.title || 'your song'}*` +
+                (video.timestamp ? `\n⏱ Duration: ${video.timestamp}` : '')
         }, { quoted: message });
 
 		// Try multiple APIs with fallback chain: EliteProTech -> Yupra -> Okatsu
@@ -115,6 +130,7 @@ async function songCommand(sock, chatId, message) {
 			downloadSuccess = true;
 			console.log(`[SONG] yt-dlp ok (${local.size} bytes, ${local.ext})`);
 		} catch (localErr) {
+			needsCookies = !!localErr.needsCookies;
 			console.log('[SONG] yt-dlp failed, falling back to public APIs:', localErr.message);
 		}
 		
@@ -323,7 +339,9 @@ async function songCommand(sock, chatId, message) {
         
         // Provide more specific error messages
         let errorMessage = '❌ Could not download that song. Please try again in a moment.';
-        if (err.response?.status === 451 || err.status === 451) {
+        if (needsCookies) {
+            errorMessage = '❌ YouTube is blocking downloads from this server. The admin needs to add YouTube cookies in the panel (Bot Branding → YouTube cookies).';
+        } else if (err.response?.status === 451 || err.status === 451) {
             errorMessage = '❌ That track is not available from our side. Try another version of it.';
         } else if (err.message && /WhatsApp limit|64MB/i.test(err.message)) {
             errorMessage = '❌ That file is too large for WhatsApp (64MB limit). Try a shorter track.';

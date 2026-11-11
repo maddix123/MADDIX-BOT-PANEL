@@ -19,6 +19,39 @@ const path = require('path');
 const BIN = process.env.YTDLP_PATH || 'yt-dlp';
 const FFMPEG = process.env.FFMPEG_PATH || 'ffmpeg';
 
+/**
+ * YouTube refuses datacenter IPs ("Sign in to confirm you're not a bot") unless
+ * the request carries account cookies. If a cookies.txt exists we use it;
+ * without one, downloads work only for the rare video YouTube still serves to
+ * this IP. The panel can write this file (Admin -> Bot Branding -> YouTube cookies).
+ */
+const COOKIE_CANDIDATES = [
+  process.env.YTDLP_COOKIES,
+  path.join(__dirname, '..', 'credentials', 'youtube-cookies.txt'),
+  '/opt/maddix-portal-v2/credentials/youtube-cookies.txt'
+].filter(Boolean);
+
+function cookieArgs() {
+  for (const c of COOKIE_CANDIDATES) {
+    try {
+      if (fs.existsSync(c) && fs.statSync(c).size > 32) return { args: ['--cookies', c], file: c };
+    } catch (_) {}
+  }
+  return { args: [], file: null };
+}
+
+function cookiesStatus() {
+  for (const c of COOKIE_CANDIDATES) {
+    try {
+      if (fs.existsSync(c)) {
+        const st = fs.statSync(c);
+        return { set: st.size > 32, file: c, bytes: st.size, updatedAt: st.mtime.toISOString() };
+      }
+    } catch (_) {}
+  }
+  return { set: false, file: COOKIE_CANDIDATES[0] || null };
+}
+
 // WhatsApp rejects files over ~64MB; stop before yt-dlp eats the disk.
 const MAX_BYTES = 64 * 1024 * 1024;
 
@@ -84,7 +117,12 @@ function run(args, timeoutMs, log = () => {}) {
       if (code === 0) return resolve({ stdout, stderr });
       const lastErr = stderr.split('\n').filter(Boolean).slice(-2).join(' | ');
       log(`[yt-dlp] exit ${code}: ${lastErr}`);
-      reject(new Error(`yt-dlp failed (exit ${code}): ${lastErr || 'no stderr'}`));
+      const e = new Error(`yt-dlp failed (exit ${code}): ${lastErr || 'no stderr'}`);
+      // YouTube's "are you a robot" gate: fixable by the admin (cookies), so it
+      // deserves its own message instead of a generic "source is down".
+      e.botCheck = /Sign in to confirm|not a bot|HTTP Error 403/i.test(stderr);
+      e.needsCookies = e.botCheck && !cookieArgs().file;
+      reject(e);
     });
   });
 }
@@ -95,9 +133,11 @@ function baseArgs() {
   // We deliberately do NOT pass --js-runtimes: forcing a JS runtime changes
   // YouTube's player client and made audio extraction fail with
   // "Requested format is not available" on this server.
+  const ck = cookieArgs();
   return [
     '-q', '--no-warnings', '--no-playlist', '--no-progress',
-    '--no-cache-dir', '--no-simulate'
+    '--no-cache-dir', '--no-simulate',
+    ...ck.args
   ];
 }
 
@@ -208,4 +248,4 @@ async function available() {
   }
 }
 
-module.exports = { downloadAudio, downloadVideo, available, BIN };
+module.exports = { downloadAudio, downloadVideo, available, cookiesStatus, BIN };

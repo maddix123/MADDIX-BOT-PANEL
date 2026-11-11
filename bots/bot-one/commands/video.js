@@ -62,6 +62,7 @@ async function getOkatsuVideoByUrl(youtubeUrl) {
 }
 
 async function videoCommand(sock, chatId, message) {
+    let needsCookies = false;
     try {
         const text = message.message?.conversation || message.message?.extendedTextMessage?.text;
         const searchQuery = text.split(' ').slice(1).join(' ').trim();
@@ -94,7 +95,7 @@ async function videoCommand(sock, chatId, message) {
         try {
             const ytId = (videoUrl.match(/(?:youtu\.be\/|v=)([a-zA-Z0-9_-]{11})/) || [])[1];
             const thumb = videoThumbnail || (ytId ? `https://i.ytimg.com/vi/${ytId}/sddefault.jpg` : undefined);
-            const captionTitle = videoTitle || searchQuery;
+            const captionTitle = videoTitle || 'YouTube video';
             if (thumb) {
                 await sock.sendMessage(chatId, {
                     image: { url: thumb },
@@ -124,6 +125,7 @@ async function videoCommand(sock, chatId, message) {
             downloadSuccess = true;
             console.log(`[VIDEO] yt-dlp ok (${local.size} bytes, ${local.ext})`);
         } catch (localErr) {
+            needsCookies = !!localErr.needsCookies;
             console.log('[VIDEO] yt-dlp failed, falling back to public APIs:', localErr.message);
         }
         
@@ -173,7 +175,9 @@ async function videoCommand(sock, chatId, message) {
         
         // Provide more specific error messages
         let errorMessage = '❌ Could not download that video. Please try again in a moment.';
-        if (error.response?.status === 451 || error.status === 451) {
+        if (needsCookies) {
+            errorMessage = '❌ YouTube is blocking downloads from this server. The admin needs to add YouTube cookies in the panel (Bot Branding → YouTube cookies).';
+        } else if (error.response?.status === 451 || error.status === 451) {
             errorMessage = '❌ That video is not available from our side. Try another one.';
         } else if (error.message && /WhatsApp limit|64MB/i.test(error.message)) {
             errorMessage = '❌ That video is too large for WhatsApp (64MB limit). Try a shorter one.';
