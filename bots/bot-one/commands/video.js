@@ -1,5 +1,6 @@
 const axios = require('axios');
 const yts = require('yt-search');
+const ytdlp = require('../lib/ytdlp');
 
 const AXIOS_DEFAULTS = {
     timeout: 60000,
@@ -113,6 +114,18 @@ async function videoCommand(sock, chatId, message) {
         // Try multiple APIs with fallback chain: EliteProTech -> Yupra -> Okatsu
         let videoData;
         let downloadSuccess = false;
+
+        // ---- Primary source: our own yt-dlp on the server ----
+        let videoBuffer = null;
+        try {
+            const local = await ytdlp.downloadVideo(videoUrl, { log: console.log });
+            videoBuffer = local.buffer;
+            videoData = { title: local.title || videoTitle };
+            downloadSuccess = true;
+            console.log(`[VIDEO] yt-dlp ok (${local.size} bytes, ${local.ext})`);
+        } catch (localErr) {
+            console.log('[VIDEO] yt-dlp failed, falling back to public APIs:', localErr.message);
+        }
         
         // List of API methods to try
         const apiMethods = [
@@ -122,7 +135,7 @@ async function videoCommand(sock, chatId, message) {
         ];
         
         // Try each API until we successfully get video data
-        for (const apiMethod of apiMethods) {
+        for (const apiMethod of (downloadSuccess ? [] : apiMethods)) {
             try {
                 videoData = await apiMethod.method();
                 const videoUrl_check = videoData.download || videoData.dl || videoData.url;
@@ -148,7 +161,7 @@ async function videoCommand(sock, chatId, message) {
 
         // Send video directly using the download URL
         await sock.sendMessage(chatId, {
-            video: { url: videoData.download || videoData.dl || videoData.url },
+            video: videoBuffer || { url: videoData.download || videoData.dl || videoData.url },
             mimetype: 'video/mp4',
             fileName: `${(videoData.title || videoTitle || 'video').replace(/[^\w\s-]/g, '')}.mp4`,
             caption: `*${videoData.title || videoTitle || 'Video'}*\n\n> *_Downloaded by Maddix Bot_*`
@@ -159,15 +172,15 @@ async function videoCommand(sock, chatId, message) {
         console.error('[VIDEO] Command Error:', error?.message || error);
         
         // Provide more specific error messages
-        let errorMessage = '❌ Failed to download video.';
-        if (error.message && error.message.includes('blocked')) {
-            errorMessage = '❌ Download blocked. The content may be unavailable in your region or due to legal restrictions.';
-        } else if (error.response?.status === 451 || error.status === 451) {
-            errorMessage = '❌ Content unavailable (451). This may be due to legal restrictions or regional blocking.';
+        let errorMessage = '❌ Could not download that video. Please try again in a moment.';
+        if (error.response?.status === 451 || error.status === 451) {
+            errorMessage = '❌ That video is not available from our side. Try another one.';
+        } else if (error.message && /WhatsApp limit|64MB/i.test(error.message)) {
+            errorMessage = '❌ That video is too large for WhatsApp (64MB limit). Try a shorter one.';
         } else if (error.message && error.message.includes('All download sources failed')) {
-            errorMessage = '❌ All download sources failed. The content may be unavailable or blocked.';
-        } else if (error.message) {
-            errorMessage = '❌ Download failed: ' + error.message;
+            errorMessage = '❌ Download failed — every source is down right now. Please try again shortly.';
+        } else if (error.message && error.message.includes('yt-dlp is not installed')) {
+            errorMessage = '❌ The downloader is missing on the server. Ask the admin to reinstall yt-dlp.';
         }
         
         await sock.sendMessage(chatId, { 

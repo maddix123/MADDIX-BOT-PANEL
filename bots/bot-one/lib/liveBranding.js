@@ -17,9 +17,13 @@ const state = {
   channelLink: '',
   channelJid: '',
   promoLabel: '',
+  promoIcon: '',
   promoUrl: '',
   groupLink: '',
-  _mtime: 0
+  _mtime: 0,
+  // true once the shared file has been read: from then on the file is
+  // authoritative, including deliberate blanks (promo switched off etc.)
+  _loaded: false
 };
 
 let timer = null;
@@ -28,7 +32,7 @@ let filePath = '';
 function apply(obj) {
   if (!obj || typeof obj !== 'object') return false;
   let changed = false;
-  for (const key of ['botName', 'botOwner', 'channelLink', 'channelJid', 'promoLabel', 'promoUrl', 'groupLink']) {
+  for (const key of ['botName', 'botOwner', 'channelLink', 'channelJid', 'promoLabel', 'promoIcon', 'promoUrl', 'groupLink']) {
     if (typeof obj[key] === 'string' && obj[key] !== state[key]) {
       state[key] = obj[key];
       changed = true;
@@ -42,8 +46,9 @@ function readFile(log = console.log) {
   try {
     const st = fs.statSync(filePath);
     if (st.mtimeMs === state._mtime) return false;   // unchanged
-    state._mtime = st.mtimeMs;
     const obj = JSON.parse(fs.readFileSync(filePath, 'utf8'));
+    state._mtime = st.mtimeMs;
+    state._loaded = true;
     const changed = apply(obj);
     if (changed) log(`[branding] live update applied (promo: ${state.promoUrl || 'none'})`);
     return changed;

@@ -59,8 +59,11 @@
       </div>
       <p style="opacity:.7; margin-bottom:14px; font-size:14px;">
         The <strong>promo link</strong> is appended to every outgoing message
-        (text and media captions). The <strong>WhatsApp channel</strong> fields drive the
-        "View Channel" button, which can only open a WhatsApp channel.
+        (text and media captions) as <code>icon label: url</code>. <strong>Both the icon and
+        the label are free text</strong> — type anything you want to promote (YouTube, Telegram,
+        TikTok, a website…). Leave the URL empty to switch the promo line off completely.
+        The <strong>WhatsApp channel</strong> fields drive the "View Channel" button, which
+        can only open a WhatsApp channel.
       </p>
       <div class="admin-grid">
         <div>
@@ -95,12 +98,20 @@
             <input type="text" id="brand-channel-jid" placeholder="120363000000000000@newsletter">
           </div>
           <div class="form-group">
-            <label>Promo Link Label</label>
-            <input type="text" id="brand-promo-label" placeholder="YouTube">
+            <label>Promo Icon <span style="opacity:.6;font-size:12px;">(emoji — blank hides it)</span></label>
+            <input type="text" id="brand-promo-icon" placeholder="▶️" maxlength="8" style="max-width:120px;">
           </div>
           <div class="form-group">
-            <label>Promo Link URL <span style="opacity:.6;font-size:12px;">(appended to every reply)</span></label>
+            <label>Promo Link Label <span style="opacity:.6;font-size:12px;">(free text — anything you promote)</span></label>
+            <input type="text" id="brand-promo-label" placeholder="YouTube" maxlength="40">
+          </div>
+          <div class="form-group">
+            <label>Promo Link URL <span style="opacity:.6;font-size:12px;">(appended to every reply — blank = off)</span></label>
             <input type="url" id="brand-promo-url" placeholder="https://www.youtube.com/@SingAgainABC">
+          </div>
+          <div class="form-group">
+            <label>Preview <span style="opacity:.6;font-size:12px;">(what customers will see)</span></label>
+            <div id="brand-promo-preview" style="background:#0f1117;border:1px solid #2a2f3a;border-radius:8px;padding:10px 12px;font-family:monospace;font-size:13px;color:#9fd6ff;white-space:pre-wrap;">—</div>
           </div>
           <div class="form-group">
             <label>Support Group Link</label>

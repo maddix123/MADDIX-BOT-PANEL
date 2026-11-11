@@ -3,6 +3,7 @@ const yts = require('yt-search');
 const fs = require('fs');
 const path = require('path');
 const { toAudio } = require('../lib/converter');
+const ytdlp = require('../lib/ytdlp');
 
 const AXIOS_DEFAULTS = {
 	timeout: 60000,
@@ -97,6 +98,21 @@ async function songCommand(sock, chatId, message) {
 		let audioData;
 		let audioBuffer;
 		let downloadSuccess = false;
+
+		// ---- Primary source: our own yt-dlp on the server ----
+		// The three public APIs below have been dying one by one (404 / DNS /
+		// "DEPLOYMENT_DISABLED"), which is what produced the misleading
+		// "Download blocked ... legal restrictions" message.
+		try {
+			const local = await ytdlp.downloadAudio(video.url, { log: console.log });
+			audioBuffer = local.buffer;
+			audioData = { title: local.title || video.title };
+			downloadSuccess = true;
+			console.log(`[SONG] yt-dlp ok (${local.size} bytes, ${local.ext})`);
+		} catch (localErr) {
+			console.log('[SONG] yt-dlp failed, falling back to public APIs:', localErr.message);
+		}
+		
 		
 		// List of API methods to try
 		const apiMethods = [
@@ -106,7 +122,7 @@ async function songCommand(sock, chatId, message) {
 		];
 		
 		// Try each API until we successfully download audio
-		for (const apiMethod of apiMethods) {
+		for (const apiMethod of (downloadSuccess ? [] : apiMethods)) {
 			try {
 				audioData = await apiMethod.method();
 				const audioUrl = audioData.download || audioData.dl || audioData.url;
@@ -301,13 +317,17 @@ async function songCommand(sock, chatId, message) {
         console.error('Song command error:', err);
         
         // Provide more specific error messages
-        let errorMessage = '❌ Failed to download song.';
-        if (err.message && err.message.includes('blocked')) {
-            errorMessage = '❌ Download blocked. The content may be unavailable in your region or due to legal restrictions.';
-        } else if (err.response?.status === 451 || err.status === 451) {
-            errorMessage = '❌ Content unavailable (451). This may be due to legal restrictions or regional blocking.';
+        let errorMessage = '❌ Could not download that song. Please try again in a moment.';
+        if (err.response?.status === 451 || err.status === 451) {
+            errorMessage = '❌ That track is not available from our side. Try another version of it.';
+        } else if (err.message && /WhatsApp limit|64MB/i.test(err.message)) {
+            errorMessage = '❌ That file is too large for WhatsApp (64MB limit). Try a shorter track.';
+        } else if (err.message && err.message.includes('drawing')) {
+            errorMessage = '❌ Could not download that song. Please try again in a moment.';
         } else if (err.message && err.message.includes('All download sources failed')) {
-            errorMessage = '❌ All download sources failed. The content may be unavailable or blocked.';
+            errorMessage = '❌ Download failed — every source is down right now. Please try again shortly.';
+        } else if (err.message && err.message.includes('yt-dlp is not installed')) {
+            errorMessage = '❌ The downloader is missing on the server. Ask the admin to reinstall yt-dlp.';
         }
         
         await sock.sendMessage(chatId, { 

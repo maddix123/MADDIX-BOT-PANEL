@@ -31,7 +31,7 @@ router.get('/branding', authenticate, requireAdmin, async (req, res) => {
 
 router.put('/branding', authenticate, requireAdmin, async (req, res) => {
   try {
-    const allowed = ['botName', 'botOwner', 'ownerNumber', 'packname', 'author', 'channelLink', 'channelJid', 'promoLabel', 'promoUrl', 'groupLink'];
+    const allowed = ['botName', 'botOwner', 'ownerNumber', 'packname', 'author', 'channelLink', 'channelJid', 'promoLabel', 'promoIcon', 'promoUrl', 'groupLink'];
     const branding = await Branding.getBranding();
 
     for (const field of allowed) {
@@ -47,6 +47,15 @@ router.put('/branding', authenticate, requireAdmin, async (req, res) => {
       if (v && !/^https?:\/\//i.test(v)) {
         return res.status(400).json({ error: `${field} must start with http:// or https://` });
       }
+    }
+    // The promo label is operator-chosen text (YouTube, Telegram, "Join us on X"…):
+    // keep it short so it can never bloat a message.
+    if (branding.promoLabel && branding.promoLabel.length > 40) {
+      return res.status(400).json({ error: 'promoLabel is too long (max 40 characters)' });
+    }
+    // Icon: a couple of emoji, or empty to hide it entirely.
+    if (branding.promoIcon && branding.promoIcon.length > 8) {
+      return res.status(400).json({ error: 'promoIcon is too long (max 8 characters — use an emoji)' });
     }
     if (branding.ownerNumber && !/^\d{6,15}$/.test(branding.ownerNumber)) {
       return res.status(400).json({ error: 'ownerNumber must be digits only, with country code' });

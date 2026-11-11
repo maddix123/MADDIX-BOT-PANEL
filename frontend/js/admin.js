@@ -461,8 +461,10 @@ async function loadBranding() {
     document.getElementById('brand-channel-link').value = branding.channelLink || '';
     document.getElementById('brand-channel-jid').value = branding.channelJid || '';
     document.getElementById('brand-promo-label').value = branding.promoLabel || '';
+    document.getElementById('brand-promo-icon').value = branding.promoIcon || '';
     document.getElementById('brand-promo-url').value = branding.promoUrl || '';
     document.getElementById('brand-group-link').value = branding.groupLink || '';
+    updatePromoPreview();
   } catch (err) {
     showToast('error', 'Error', err.message);
   }
@@ -478,6 +480,7 @@ async function saveBranding() {
     channelLink: document.getElementById('brand-channel-link').value.trim(),
     channelJid: document.getElementById('brand-channel-jid').value.trim(),
     promoLabel: document.getElementById('brand-promo-label').value.trim(),
+    promoIcon: document.getElementById('brand-promo-icon').value.trim(),
     promoUrl: document.getElementById('brand-promo-url').value.trim(),
     groupLink: document.getElementById('brand-group-link').value.trim()
   };
@@ -492,11 +495,40 @@ async function saveBranding() {
     });
     const data = await res.json();
     if (!res.ok) throw new Error(data.error || 'Failed to save branding');
-    showToast('success', 'Saved', 'Branding updated. Restart bots to apply.');
+    showToast('success', 'Saved', 'Applied to every bot instantly — no restart needed.');
     loadBranding();
   } catch (err) {
     showToast('error', 'Error', err.message);
   }
+}
+
+function updatePromoPreview() {
+  const box = document.getElementById('brand-promo-preview');
+  if (!box) return;
+  const icon = (document.getElementById('brand-promo-icon')?.value || '').trim();
+  const label = (document.getElementById('brand-promo-label')?.value || '').trim();
+  const url = (document.getElementById('brand-promo-url')?.value || '').trim();
+  if (!url) {
+    box.textContent = '(promo line off — no link is appended)';
+    box.style.color = '#8b93a1';
+    return;
+  }
+  const line = `${icon ? icon + ' ' : ''}${label || 'Link'}: ${url}`;
+  box.textContent = 'Pong!\n\n' + line;
+  box.style.color = '#9fd6ff';
+}
+
+function wirePromoPreview() {
+  ['brand-promo-icon', 'brand-promo-label', 'brand-promo-url'].forEach((id) => {
+    const el = document.getElementById(id);
+    if (el) el.addEventListener('input', updatePromoPreview);
+  });
+  updatePromoPreview();
+}
+if (document.readyState === 'loading') {
+  document.addEventListener('DOMContentLoaded', wirePromoPreview);
+} else {
+  wirePromoPreview();
 }
 
 // ==================== COMMON UTILITIES ====================

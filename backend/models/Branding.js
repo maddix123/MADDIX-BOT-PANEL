@@ -29,7 +29,10 @@ const brandingSchema = new mongoose.Schema({
   // Extra tappable link appended to every bot message (YouTube, TikTok, site...).
   // Separate from channelLink because the "View Channel" CTA can only ever open
   // a WhatsApp channel — it cannot be pointed at an external URL.
+  // Free-text label + icon shown before the promo link. Admin can point the
+  // bot at anything (YouTube, Telegram, TikTok, a website), not just YouTube.
   promoLabel: { type: String, default: 'YouTube', trim: true },
+  promoIcon: { type: String, default: '▶️', trim: true },
   promoUrl: { type: String, default: 'https://www.youtube.com/@SingAgainABC', trim: true },
   groupLink: {
     type: String,

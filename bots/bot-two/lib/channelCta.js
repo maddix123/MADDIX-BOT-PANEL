@@ -72,7 +72,7 @@ async function resolveChannelJid(sock, link, log = console.log) {
  * own presence/status broadcasts where the CTA makes no sense.
  */
 function attachChannelCta(sock, opts = {}) {
-  const { botName = 'Maddix Bot', channelLink = '', promoLabel: promoLabelArg = '', promoUrl: promoUrlArg = '' } = opts;
+  const { botName = 'Maddix Bot', channelLink = '', promoLabel: promoLabelArg = '', promoIcon: promoIconArg = '', promoUrl: promoUrlArg = '' } = opts;
   if (sock.__channelCtaAttached) return;
   sock.__channelCtaAttached = true;
 
@@ -85,11 +85,21 @@ function attachChannelCta(sock, opts = {}) {
       // link has to live in the text itself to be tappable.
       try {
         const _live = getBranding();
-        const promoUrl = _live.promoUrl || promoUrlArg;
-        const promoLabel = _live.promoLabel || promoLabelArg;
+        // Both the label and the icon are admin-editable, so the promo line can
+        // advertise anything — YouTube today, Telegram or a website tomorrow.
+        // Once the shared branding file has been read it is authoritative: a
+        // deliberately blank icon or URL must beat the attach-time values
+        // (that is how the admin switches the promo line off).
+        const live = !!_live._loaded;
+        const promoUrl = live ? (_live.promoUrl || '') : (promoUrlArg || '');
+        const promoLabel = live ? (_live.promoLabel || '') : (promoLabelArg || '');
+        const promoIcon = live
+          ? (_live.promoIcon || '')
+          : (promoIconArg !== '' ? promoIconArg : '\u25b6\ufe0f');
         if (promoUrl && content && typeof content === 'object' && !Array.isArray(content)) {
           const label = promoLabel || 'Link';
-          const line = `▶️ ${label}: ${promoUrl}`;
+          const icon = String(promoIcon || '').trim();
+          const line = `${icon ? icon + ' ' : ''}${label}: ${promoUrl}`;
           if (typeof content.text === 'string' && !content.text.includes(promoUrl)) {
             content.text = `${content.text}\n\n${line}`;
           } else if (typeof content.caption === 'string' && !content.caption.includes(promoUrl)) {
