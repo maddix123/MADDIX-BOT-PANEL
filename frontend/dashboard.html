@@ -11,7 +11,7 @@
     <nav class="navbar">
       <h2>Maddix Portal</h2>
       <div class="nav-user">
-        <span class="coins-badge">💰 <span id="user-coins">0</span> coins</span>
+        <span class="coins-badge" title="Successful mobile money payments">💳 <span id="user-payments">0</span> payments</span>
         <span id="user-name">User</span>
         <button class="btn btn-secondary btn-sm" onclick="logout()">Logout</button>
       </div>
@@ -29,9 +29,9 @@
         <div class="value" id="active-bots">0</div>
       </div>
       <div class="stat-card">
-        <div class="icon">💰</div>
-        <h3>Your Coins</h3>
-        <div class="value" id="coins-stat">0</div>
+        <div class="icon">💳</div>
+        <h3>Total Paid (UGX)</h3>
+        <div class="value" id="spent-stat">0</div>
       </div>
       <div class="stat-card">
         <div class="icon">📊</div>
@@ -56,6 +56,11 @@
       <div style="display: grid; grid-template-columns: repeat(auto-fill, minmax(280px, 1fr)); gap: 16px;" id="packages-cards-container">
         <!-- Packages will load here -->
       </div>
+    </div>
+
+    <div class="section" id="payments-section" style="display: none;">
+      <h2>Payment History</h2>
+      <div id="payments-list"></div>
     </div>
 
     <div class="section">
@@ -90,11 +95,49 @@
             <option value="default">Standard Plan</option>
           </select>
         </div>
+        <div class="form-group">
+          <label>Mobile Money Number (paid by)</label>
+          <input type="tel" id="deploy-payer" placeholder="Leave empty to use the WhatsApp number">
+          <small style="color: var(--text-muted);">MTN MoMo or Airtel Money — you approve a prompt on this phone.</small>
+        </div>
+        <div style="background: rgba(99,102,241,.12); border: 1px solid var(--border); border-radius: 8px; padding: 10px 12px; margin-bottom: 12px; font-size: 13px;">
+          💰 Total to pay: <strong id="deploy-total">UGX 0</strong>
+          <div style="color: var(--text-muted); margin-top: 4px;">Your bot starts automatically once the payment is confirmed.</div>
+        </div>
         <div class="modal-actions">
           <button type="button" class="btn btn-secondary" onclick="closeModal('deploy-modal')">Cancel</button>
-          <button type="submit" class="btn btn-primary">Deploy Now</button>
+          <button type="submit" class="btn btn-primary">Pay &amp; Deploy</button>
         </div>
       </form>
+    </div>
+  </div>
+
+  <div class="modal-overlay" id="payment-modal">
+    <div class="modal" style="max-width: 460px;">
+      <h2 id="pay-title">Approve the payment</h2>
+      <p style="color: var(--text-muted);" id="pay-subtitle">
+        A mobile money prompt has been sent to your phone.
+      </p>
+      <div style="background: var(--input-bg); border: 1px solid var(--border); border-radius: 10px; padding: 14px; margin-bottom: 14px;">
+        <div style="display:flex;justify-content:space-between;margin-bottom:6px;"><span style="color:var(--text-muted);">Amount</span><strong id="pay-amount">-</strong></div>
+        <div style="display:flex;justify-content:space-between;margin-bottom:6px;"><span style="color:var(--text-muted);">Phone</span><strong id="pay-phone">-</strong></div>
+        <div style="display:flex;justify-content:space-between;"><span style="color:var(--text-muted);">Reference</span><code id="pay-ref" style="font-size:12px;">-</code></div>
+      </div>
+      <div id="pay-status" style="text-align:center;padding:10px;border-radius:8px;background:rgba(234,179,8,.12);font-size:14px;">
+        ⏳ Waiting for you to enter your PIN on your phone…
+      </div>
+      <div class="instructions" style="margin-top:14px;">
+        <p><strong>Didn't get the prompt?</strong></p>
+        <ol>
+          <li>Check the phone is on and has network</li>
+          <li>Dial <strong>*165#</strong> (MTN) or <strong>*185#</strong> (Airtel) and look for a pending approval</li>
+          <li>Keep this window open — the bot starts by itself once paid</li>
+        </ol>
+      </div>
+      <div class="modal-actions">
+        <button class="btn btn-secondary" onclick="cancelPaymentWait()">Close</button>
+        <button class="btn btn-primary" id="pay-retry-btn" onclick="refreshPaymentNow()">Check status</button>
+      </div>
     </div>
   </div>
 

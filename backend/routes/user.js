@@ -2,6 +2,7 @@ import express from 'express';
 import { authenticate } from '../middleware/auth.js';
 import User from '../models/User.js';
 import BotInstance from '../models/BotInstance.js';
+import Payment from '../models/Payment.js';
 
 const router = express.Router();
 
@@ -11,19 +12,27 @@ router.get('/dashboard', authenticate, async (req, res) => {
     const activeBots = user.botInstances.filter(b => b.status === 'connected').length;
     const totalBots = user.botInstances.length;
 
+    const spent = await Payment.aggregate([
+      { $match: { user: user._id, status: 'success' } },
+      { $group: { _id: null, total: { $sum: '$amount' }, count: { $sum: 1 } } }
+    ]);
+    const pendingPayments = await Payment.countDocuments({ user: user._id, status: 'pending' });
+
     res.json({
       user: {
         id: user._id,
         username: user.username,
         email: user.email,
-        coins: user.coins,
         role: user.role,
         referralCode: user.referralCode,
         botInstances: user.botInstances
       },
       stats: {
         totalBots,
-        activeBots
+        activeBots,
+        totalSpent: spent[0]?.total || 0,
+        payments: spent[0]?.count || 0,
+        pendingPayments
       }
     });
   } catch (err) {

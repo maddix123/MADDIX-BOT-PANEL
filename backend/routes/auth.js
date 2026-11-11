@@ -29,8 +29,8 @@ router.post('/register', [
 
     let referrer = null;
     if (referralCode) {
+      // no coin bonus any more — attribution only
       referrer = await User.findOne({ referralCode });
-      if (referrer) await referrer.addCoins(2, 'Referral bonus');
     }
 
     const user = new User({
@@ -38,8 +38,7 @@ router.post('/register', [
       email,
       password,
       referralCode: generateReferralCode(),
-      referredBy: referrer ? referrer._id : null,
-      coins: 5 // Starter coins
+      referredBy: referrer ? referrer._id : null
     });
 
     await user.save();
@@ -47,7 +46,7 @@ router.post('/register', [
     const token = generateToken(user._id);
     res.status(201).json({
       token,
-      user: { id: user._id, username, email, coins: user.coins, role: user.role }
+      user: { id: user._id, username, email, role: user.role }
     });
   } catch (err) {
     console.error('Register error:', err);
@@ -73,7 +72,7 @@ router.post('/login', [
     const token = generateToken(user._id);
     res.json({
       token,
-      user: { id: user._id, username: user.username, email: user.email, coins: user.coins, role: user.role }
+      user: { id: user._id, username: user.username, email: user.email, role: user.role }
     });
   } catch (err) {
     console.error('Login error:', err);

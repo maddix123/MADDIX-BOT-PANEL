@@ -9,6 +9,7 @@ import Branding from '../models/Branding.js';
 import { publishBranding } from '../services/brandingBus.js';
 import { normaliseCookies, hasLoginCookies, countCookies } from '../services/cookies.js';
 import { stopBot, restartBot } from '../services/botDeploy.js';
+import Payment from '../models/Payment.js';
 import fs from 'fs';
 import path from 'path';
 import { fileURLToPath } from 'url';
@@ -174,7 +175,11 @@ router.get('/stats', authenticate, requireAdmin, async (req, res) => {
       users: await User.countDocuments(),
       totalBots: await BotInstance.countDocuments(),
       activeBots: await BotInstance.countDocuments({ status: 'connected' }),
-      totalCoins: await User.aggregate([{ $group: { _id: null, total: { $sum: '$coins' } } }]).then(r => r[0]?.total || 0)
+      revenue: await Payment.aggregate([
+        { $match: { status: 'success' } },
+        { $group: { _id: null, total: { $sum: '$amount' } } }
+      ]).then(r => r[0]?.total || 0),
+      pendingPayments: await Payment.countDocuments({ status: 'pending' })
     };
     res.json({ stats });
   } catch (err) {
@@ -192,28 +197,14 @@ router.get('/users', authenticate, requireAdmin, async (req, res) => {
   }
 });
 
-router.post('/user/:id/coins', authenticate, requireAdmin, async (req, res) => {
-  try {
-    const { amount } = req.body;
-    const user = await User.findById(req.params.id);
-    if (!user) return res.status(404).json({ error: 'User not found' });
-
-    await user.addCoins(parseInt(amount), 'Admin updated coins');
-    res.json({ message: 'Coins updated successfully', coins: user.coins });
-  } catch (err) {
-    res.status(500).json({ error: 'Failed to update coins' });
-  }
-});
-
 router.put('/user/:id', authenticate, requireAdmin, async (req, res) => {
   try {
-    const { username, email, coins, role, isActive } = req.body;
+    const { username, email, role, isActive } = req.body;
     const user = await User.findById(req.params.id);
     if (!user) return res.status(404).json({ error: 'User not found' });
 
     if (username) user.username = username;
     if (email) user.email = email;
-    if (coins !== undefined) user.coins = parseInt(coins);
     if (role) user.role = role;
     if (isActive !== undefined) user.isActive = isActive;
 

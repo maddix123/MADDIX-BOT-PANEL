@@ -28,6 +28,14 @@ router.get('/packages', authenticate, async (req, res) => {
   }
 });
 
+// ---------------------------------------------------------------------------
+// Manual deploy — ADMIN ONLY.
+//
+// Customers no longer deploy for free (or with coins): a hire starts at
+// POST /api/payments/initiate, and the bot is created by services/hire.js once
+// LivePay confirms the mobile money payment. This endpoint stays as an escape
+// hatch for the admin (comped accounts, support fixes).
+// ---------------------------------------------------------------------------
 router.post('/deploy', authenticate, [
   body('botType').isIn(['bot-one', 'bot-two']),
   body('instanceName').trim().isLength({ min: 2, max: 50 }),
@@ -36,6 +44,14 @@ router.post('/deploy', authenticate, [
   try {
     const errors = validationResult(req);
     if (!errors.isEmpty()) return res.status(400).json({ error: 'Validation failed', details: errors.array() });
+
+    if (req.user.role !== 'admin') {
+      return res.status(402).json({
+        error: 'Payment required',
+        message: 'Hiring a bot is paid for with mobile money. Use POST /api/payments/initiate.',
+        next: '/api/payments/initiate'
+      });
+    }
 
     const { botType, instanceName, phoneNumber, packageId } = req.body;
     const user = await User.findById(req.user._id);
@@ -58,10 +74,6 @@ router.post('/deploy', authenticate, [
       }
     }
 
-    if (!user.canDeploy(finalCost)) {
-      return res.status(400).json({ error: 'Insufficient coins', required: finalCost, current: user.coins });
-    }
-
     const userBotCount = await BotInstance.countDocuments({ user: user._id });
     if (userBotCount >= (process.env.MAX_BOTS_PER_USER || 10)) {
       return res.status(400).json({ error: 'Maximum bot limit reached' });
@@ -82,7 +94,7 @@ router.post('/deploy', authenticate, [
 
     await botInstance.save();
     await User.findByIdAndUpdate(user._id, { $push: { botInstances: botInstance._id } });
-    await user.deductCoins(finalCost, `Deployed ${bot.displayName} via ${packageName}`, botInstance._id);
+    await botInstance.addLog('warning', `Manual (admin) deploy — no payment taken (${bot.displayName}, ${packageName}).`);
 
     const io = req.app.get('io');
     const botInstances = req.app.get('botInstances');

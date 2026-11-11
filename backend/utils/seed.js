@@ -13,7 +13,7 @@ export async function initBots() {
       displayName: 'Maddix Bot One',
       description: 'Full-featured WhatsApp bot with 250+ commands, AI chat, media download, and group management.',
       version: '6.0.0',
-      cost: 5,
+      cost: 20000,
       icon: '🤖',
       features: ['250+ Commands', 'AI Chat', 'Media Download', 'Group Management', 'Auto-Restart']
     },
@@ -23,7 +23,7 @@ export async function initBots() {
       displayName: 'Maddix Bot Two',
       description: 'Group management focused WhatsApp bot with tag-all, mute, warns, and welcome messages.',
       version: '3.0.6',
-      cost: 5,
+      cost: 20000,
       icon: '⚔️',
       features: ['Tag All', 'Mute/Unmute', 'Warn System', 'Welcome/Goodbye', 'Anti-link']
     }
@@ -34,6 +34,10 @@ export async function initBots() {
     if (!existing) {
       await Bot.create(botData);
     } else {
+      // Coins are gone: any leftover coin-era price (5, 50 …) is below the
+      // LivePay minimum of 500 UGX, so it is seeded with a placeholder the
+      // admin can change in Admin -> Bot Pricing.
+      if (Number(existing.cost) < 500) existing.cost = botData.cost;
       // Keep displayName, description and features updated
       existing.displayName = botData.displayName;
       existing.description = botData.description;
@@ -54,7 +58,6 @@ export async function seedAdmin() {
       email: adminEmail,
       password: adminPassword,
       role: 'admin',
-      coins: 999999,
       referralCode: 'ADMIN00'
     });
     console.log('✅ Admin user created');

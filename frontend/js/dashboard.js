@@ -9,6 +9,11 @@ let pairingInterval = null;
 let pairingTimer = null;
 let currentPairingInstance = null;
 let allPackages = [];
+let allPayments = [];
+let paymentPollTimer = null;
+let currentPaymentRef = null;
+
+const ugx = (n) => 'UGX ' + Number(n || 0).toLocaleString('en-UG');
 
 if (!token) {
   window.location.href = '/';
@@ -28,16 +33,17 @@ async function loadDashboard() {
     const data = await res.json();
     user = data.user;
     
-    document.getElementById('user-coins').textContent = user.coins;
     document.getElementById('user-name').textContent = user.username;
-    document.getElementById('coins-stat').textContent = user.coins;
+    document.getElementById('user-payments').textContent = data.stats.payments || 0;
+    document.getElementById('spent-stat').textContent = Number(data.stats.totalSpent || 0).toLocaleString('en-UG');
     document.getElementById('total-bots').textContent = data.stats.totalBots;
     document.getElementById('active-bots').textContent = data.stats.activeBots;
     document.getElementById('referral-code').textContent = user.referralCode;
-    
+
     renderDeployedBots(user.botInstances);
     await loadAvailableBots();
     await loadPackages();
+    await loadPayments();
   } catch (err) {
     showToast('error', 'Error', err.message);
   }
@@ -74,7 +80,7 @@ async function loadAvailableBots() {
           </div>
         </div>
         <div class="cost" style="border-top: 1px solid var(--border); padding-top: 12px; margin-top: 12px;">
-          <span><strong>${bot.cost}</strong> coins</span>
+          <span><strong>${ugx(bot.cost)}</strong> / ${bot.durationDays || 30} days</span>
           <button class="btn btn-primary btn-sm" onclick="openDeployModal('${bot.botId}', ${bot.cost}, ${bot.durationDays || 30})">Deploy</button>
         </div>
       </div>
@@ -112,7 +118,7 @@ async function loadPackages() {
             Rent plan for <strong>${pkg.botType === 'bot-one' ? 'Maddix Bot One' : 'Maddix Bot Two'}</strong>.
           </p>
           <div style="font-size: 14px; margin-bottom: 4px;">⏱️ Duration: <strong>${pkg.durationDays} Days</strong></div>
-          <div style="font-size: 14px; margin-bottom: 4px;">💰 Total cost: <strong>${pkg.price} Coins</strong></div>
+          <div style="font-size: 14px; margin-bottom: 4px;">💰 Total cost: <strong>${ugx(pkg.price)}</strong></div>
         </div>
         <button class="btn btn-primary btn-sm" onclick="openDeployWithPackage('${pkg.botType}', '${pkg._id}', ${pkg.price})" style="margin-top: 16px; background: var(--warning); color: #000;">Deploy Package</button>
       </div>
@@ -164,10 +170,6 @@ function renderDeployedBots(bots) {
 }
 
 function openDeployModal(botType, cost, durationDays) {
-  if (user.coins < cost) {
-    showToast('error', 'Insufficient Coins', `You need ${cost} coins`);
-    return;
-  }
   currentBotType = botType;
   currentBotCost = cost;
   currentBotDuration = durationDays;
@@ -176,22 +178,18 @@ function openDeployModal(botType, cost, durationDays) {
   
   // Populate packages dropdown in the modal
   const select = document.getElementById('deploy-package');
-  select.innerHTML = `<option value="default" selected>Standard Plan (${durationDays} Days) - ${cost} coins</option>`;
+  select.innerHTML = `<option value="default" selected>Standard Plan (${durationDays} Days) - ${ugx(cost)}</option>`;
   
   const botPkgs = allPackages.filter(p => p.botType === botType);
   botPkgs.forEach(pkg => {
-    select.innerHTML += `<option value="${pkg._id}">${pkg.name} (${pkg.durationDays} Days) - ${pkg.price} coins</option>`;
+    select.innerHTML += `<option value="${pkg._id}">${pkg.name} (${pkg.durationDays} Days) - ${ugx(pkg.price)}</option>`;
   });
   
+  document.getElementById('deploy-total').textContent = ugx(cost);
   document.getElementById('deploy-modal').classList.add('active');
 }
 
 function openDeployWithPackage(botType, packageId, price) {
-  if (user.coins < price) {
-    showToast('error', 'Insufficient Coins', `You need ${price} coins for this package`);
-    return;
-  }
-  
   currentBotType = botType;
   currentBotCost = price;
   
@@ -204,25 +202,26 @@ function openDeployWithPackage(botType, packageId, price) {
   const botPkgs = allPackages.filter(p => p.botType === botType);
   botPkgs.forEach(pkg => {
     const isSelected = pkg._id === packageId ? 'selected' : '';
-    select.innerHTML += `<option value="${pkg._id}" ${isSelected}>${pkg.name} (${pkg.durationDays} Days) - ${pkg.price} coins</option>`;
+    select.innerHTML += `<option value="${pkg._id}" ${isSelected}>${pkg.name} (${pkg.durationDays} Days) - ${ugx(pkg.price)}</option>`;
   });
   
   // Add standard plan option too as fallback
   select.innerHTML += `<option value="default">Standard Plan (30 Days)</option>`;
   
+  document.getElementById('deploy-total').textContent = ugx(price);
   document.getElementById('deploy-modal').classList.add('active');
 }
 
 function updateSelectedPackageCost() {
   const val = document.getElementById('deploy-package').value;
   if (val === 'default') {
-    currentBotCost = 5; // fallback
+    currentBotCost = currentBotCost || 0;
   } else {
     const pkg = allPackages.find(p => p._id === val);
-    if (pkg) {
-      currentBotCost = pkg.price;
-    }
+    if (pkg) currentBotCost = pkg.price;
   }
+  const el = document.getElementById('deploy-total');
+  if (el) el.textContent = ugx(currentBotCost);
 }
 
 function closeModal(id) {
@@ -233,43 +232,154 @@ function closeModal(id) {
   }
 }
 
+// Hiring = mobile money payment. The bot is created by the backend only after
+// LivePay confirms the charge, then this page picks the instance up by polling.
 async function submitDeploy(e) {
   e.preventDefault();
   const name = document.getElementById('deploy-name').value.trim();
   const phone = document.getElementById('deploy-phone').value.trim().replace(/[\s\-]/g, '').replace(/^\+/, '');
+  const payerInput = document.getElementById('deploy-payer');
+  const payerPhone = (payerInput && payerInput.value.trim()) || phone;
   const packageId = document.getElementById('deploy-package').value;
-  
-  if (user.coins < currentBotCost) {
-    showToast('error', 'Insufficient Coins', `You need ${currentBotCost} coins to deploy`);
-    return;
-  }
 
   try {
-    const res = await fetch(`${API_URL}/bot/deploy`, {
+    const res = await fetch(`${API_URL}/payments/initiate`, {
       method: 'POST',
       headers: {
         'Content-Type': 'application/json',
         'Authorization': `Bearer ${token}`
       },
-      body: JSON.stringify({ 
-        botType: currentBotType, 
-        instanceName: name, 
+      body: JSON.stringify({
+        botType: currentBotType,
+        instanceName: name,
         phoneNumber: phone,
-        packageId: packageId 
+        payerPhone,
+        packageId
       })
     });
     const data = await res.json();
-    if (!res.ok) throw new Error(data.error || 'Deploy failed');
-    
+    if (!res.ok) throw new Error(data.error || 'Could not start the payment');
+
     closeModal('deploy-modal');
-    showToast('success', 'Deploying', 'Your bot deployment has started!');
-    loadDashboard();
-    
-    setTimeout(() => {
-      showPairingModal(data.instance.instanceId);
-    }, 2000);
+    openPaymentModal(data.payment);
+    startPaymentPolling(data.payment.reference);
   } catch (err) {
-    showToast('error', 'Deploy Failed', err.message);
+    showToast('error', 'Payment Failed', err.message);
+  }
+}
+
+function openPaymentModal(payment) {
+  currentPaymentRef = payment.reference;
+  document.getElementById('pay-title').textContent = 'Approve the payment';
+  document.getElementById('pay-subtitle').textContent = 'A mobile money prompt has been sent to your phone.';
+  document.getElementById('pay-amount').textContent = ugx(payment.amount);
+  document.getElementById('pay-phone').textContent = payment.payerMsisdn || payment.phoneNumber;
+  document.getElementById('pay-ref').textContent = payment.reference;
+  const status = document.getElementById('pay-status');
+  status.style.background = 'rgba(234,179,8,.12)';
+  status.textContent = '⏳ Waiting for you to enter your PIN on your phone…';
+  document.getElementById('payment-modal').classList.add('active');
+}
+
+async function pollPayment(reference) {
+  const res = await fetch(`${API_URL}/payments/${reference}`, {
+    headers: { 'Authorization': `Bearer ${token}` }
+  });
+  if (!res.ok) return null;
+  return res.json();
+}
+
+function startPaymentPolling(reference) {
+  if (paymentPollTimer) clearInterval(paymentPollTimer);
+  currentPaymentRef = reference;
+
+  paymentPollTimer = setInterval(async () => {
+    try {
+      const data = await pollPayment(reference);
+      if (!data) return;
+      const p = data.payment;
+      const statusEl = document.getElementById('pay-status');
+
+      if (p.status === 'success') {
+        clearInterval(paymentPollTimer);
+        paymentPollTimer = null;
+        statusEl.style.background = 'rgba(34,197,94,.18)';
+        statusEl.textContent = '✅ Payment received — starting your bot…';
+        document.getElementById('pay-title').textContent = 'Payment confirmed';
+        loadDashboard();
+        setTimeout(() => {
+          closeModal('payment-modal');
+          const id = data.instance?.instanceId;
+          if (id) showPairingModal(id);
+        }, 1500);
+      } else if (p.status === 'failed' || p.status === 'expired' || p.status === 'cancelled') {
+        clearInterval(paymentPollTimer);
+        paymentPollTimer = null;
+        statusEl.style.background = 'rgba(239,68,68,.16)';
+        statusEl.textContent = '❌ ' + (p.message || 'Payment was not completed. You were not charged.');
+        document.getElementById('pay-title').textContent = 'Payment not completed';
+      }
+    } catch (err) {
+      console.error('Payment poll error:', err);
+    }
+  }, 4000);
+}
+
+async function refreshPaymentNow() {
+  if (!currentPaymentRef) return;
+  const btn = document.getElementById('pay-retry-btn');
+  btn.disabled = true;
+  btn.textContent = 'Checking…';
+  try {
+    const data = await pollPayment(currentPaymentRef);
+    const statusEl = document.getElementById('pay-status');
+    if (data?.payment?.status === 'success') {
+      statusEl.style.background = 'rgba(34,197,94,.18)';
+      statusEl.textContent = '✅ Payment received — starting your bot…';
+      startPaymentPolling(currentPaymentRef);
+    } else if (data?.payment) {
+      statusEl.textContent = '⏳ Still waiting for confirmation on ' + (data.payment.payerMsisdn || 'your phone') + '…';
+    }
+  } catch (err) {
+    showToast('error', 'Error', err.message);
+  }
+  btn.disabled = false;
+  btn.textContent = 'Check status';
+}
+
+function cancelPaymentWait() {
+  if (paymentPollTimer) clearInterval(paymentPollTimer);
+  paymentPollTimer = null;
+  closeModal('payment-modal');
+  loadDashboard();
+}
+
+async function loadPayments() {
+  try {
+    const res = await fetch(`${API_URL}/payments`, {
+      headers: { 'Authorization': `Bearer ${token}` }
+    });
+    if (!res.ok) return;
+    const data = await res.json();
+    allPayments = data.payments || [];
+    const section = document.getElementById('payments-section');
+    const container = document.getElementById('payments-list');
+    if (!allPayments.length) { section.style.display = 'none'; return; }
+    section.style.display = 'block';
+
+    const colour = { success: 'var(--success)', failed: 'var(--danger)', pending: 'var(--warning)', expired: 'var(--text-muted)', cancelled: 'var(--text-muted)' };
+    container.innerHTML = `<div class="bot-list">${allPayments.map(p => `
+      <div class="bot-item" style="display:flex;justify-content:space-between;align-items:center;gap:12px;flex-wrap:wrap;">
+        <div>
+          <strong>${ugx(p.amount)}</strong> — ${p.planName}
+          <div style="color: var(--text-muted); font-size: 12px; margin-top: 4px;">
+            ${new Date(p.createdAt).toLocaleString()} · ${p.payerMsisdn} · ref <code>${p.reference}</code>
+          </div>
+        </div>
+        <span style="color:${colour[p.status] || 'inherit'};font-weight:600;text-transform:capitalize;">${p.status}</span>
+      </div>`).join('')}</div>`;
+  } catch (err) {
+    console.error('Load payments error:', err);
   }
 }
 
@@ -456,6 +566,21 @@ function setupSocket() {
     loadDashboard();
   });
   
+  socket.on('payment:success', (data) => {
+    const statusEl = document.getElementById('pay-status');
+    if (statusEl && currentPaymentRef === data.reference) {
+      statusEl.style.background = 'rgba(34,197,94,.18)';
+      statusEl.textContent = '✅ Payment received — starting your bot…';
+    }
+    loadDashboard();
+    if (data.instanceId) {
+      setTimeout(() => {
+        closeModal('payment-modal');
+        showPairingModal(data.instanceId);
+      }, 1500);
+    }
+  });
+
   socket.on('bot:deleted', (data) => {
     showToast('info', 'Deleted', `Bot ${data.instanceId} removed`);
     loadDashboard();

@@ -13,6 +13,9 @@ import authRoutes from './routes/auth.js';
 import userRoutes from './routes/user.js';
 import botRoutes from './routes/bot.js';
 import adminRoutes from './routes/admin.js';
+import paymentsRoutes, { webhookRouter, adminPaymentsRouter } from './routes/payments.js';
+import { setHireContext } from './services/hire.js';
+import { startPaymentPoller } from './services/paymentPoller.js';
 import panelRoutes from './routes/panel.js';
 import { setupSocket } from './services/socket.js';
 import seed from './utils/seed.js';
@@ -21,22 +24,45 @@ import { ensureBrandingPublished } from './services/brandingBus.js';
 import { deployBot } from './services/botDeploy.js';
 import fs from 'fs';
 
-dotenv.config();
-
 const __filename = fileURLToPath(import.meta.url);
 const __dirname = path.dirname(__filename);
+
+// pm2 runs this file from backend/, but .env lives at the repo root. Load that
+// one explicitly (then any local .env) so every var — LivePay keys included —
+// is always picked up, whatever the working directory is.
+dotenv.config({ path: path.resolve(__dirname, '..', '.env') });
+dotenv.config();
+
+// CLIENT_URL may hold several origins (comma separated): the raw IP, the https
+// domain behind Cloudflare, a staging host, …
+const ALLOWED_ORIGINS = (process.env.CLIENT_URL || '')
+  .split(',')
+  .map((o) => o.trim())
+  .filter(Boolean);
 
 const app = express();
 const server = createServer(app);
 const io = new Server(server, {
-  cors: { origin: process.env.CLIENT_URL || '*', credentials: true }
+  cors: { origin: ALLOWED_ORIGINS.length ? ALLOWED_ORIGINS : '*', credentials: true }
 });
 
 app.set('io', io);
 app.set('botInstances', new Map());
 
 app.use(helmet({ contentSecurityPolicy: false }));
-app.use(cors({ origin: process.env.CLIENT_URL || '*', credentials: true }));
+// Only the local Apache reverse proxy is trusted, so X-Forwarded-For cannot be
+// spoofed by a remote client (and express-rate-limit stops complaining).
+app.set('trust proxy', 'loopback');
+app.use(cors({
+  origin(origin, cb) {
+    // same-origin / curl / server-to-server requests have no Origin header
+    if (!origin) return cb(null, true);
+    if (!ALLOWED_ORIGINS.length) return cb(null, true);
+    if (ALLOWED_ORIGINS.includes(origin)) return cb(null, true);
+    return cb(new Error(`Origin not allowed: ${origin}`));
+  },
+  credentials: true
+}));
 app.use(express.json());
 app.use(express.urlencoded({ extended: true }));
 
@@ -57,9 +83,14 @@ app.use('/api/auth', authRoutes);
 app.use('/api/user', userRoutes);
 app.use('/api/bot', botRoutes);
 app.use('/api/admin', adminRoutes);
+app.use('/api/admin', adminPaymentsRouter);
+app.use('/api/payments', paymentsRoutes);
+app.use('/api/webhooks', webhookRouter);   // LivePay -> us (HMAC verified, no auth)
 app.use('/api/panel', panelRoutes);
 
 setupSocket(io);
+// paid hires are deployed from the webhook / poller, which have no req object
+setHireContext({ io, botInstances: app.get('botInstances') });
 
 const PORT = process.env.PORT || 4000;
 const MONGO_URI = process.env.MONGODB_URI || 'mongodb://localhost:27017/maddix_portal_v2';
@@ -120,6 +151,7 @@ async function startServer() {
     server.listen(PORT, () => {
       console.log(`✅ Maddix Portal v2 running on port ${PORT}`);
     });
+    startPaymentPoller();
     // give the socket layer a moment, then bring bots back
     setTimeout(() => {
       resumeBots(io).catch(e => console.error('[RESUME] error:', e.message));

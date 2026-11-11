@@ -12,6 +12,7 @@ document.addEventListener('DOMContentLoaded', () => {
   loadBotPricing();
   loadPackages();
   loadBranding();
+  loadPayments();
 });
 
 // ==================== STATS ====================
@@ -25,7 +26,10 @@ async function loadStats() {
     document.getElementById('admin-users').textContent = data.stats.users;
     document.getElementById('admin-bots').textContent = data.stats.totalBots;
     document.getElementById('admin-active').textContent = data.stats.activeBots;
-    document.getElementById('admin-coins').textContent = data.stats.totalCoins;
+    const rev = document.getElementById('admin-revenue');
+    if (rev) rev.textContent = Number(data.stats.revenue || 0).toLocaleString('en-UG');
+    const pend = document.getElementById('admin-pending-payments');
+    if (pend) pend.textContent = data.stats.pendingPayments || 0;
   } catch (err) {
     showToast('error', 'Error', err.message);
   }
@@ -56,9 +60,6 @@ async function loadUsers() {
             </div>
           </div>
           <div style="display: flex; align-items: center; gap: 8px; flex-wrap: wrap;">
-            <span class="coins-badge">${u.coins} coins</span>
-            <button class="btn btn-secondary btn-sm" onclick="addCoins('${u._id}', 50)">+50</button>
-            <button class="btn btn-secondary btn-sm" onclick="addCoins('${u._id}', 100)">+100</button>
             <button class="btn btn-primary btn-sm" onclick="openEditUser('${userJson}')">Edit</button>
             <button class="btn btn-danger btn-sm" onclick="deleteUser('${u._id}')" style="background: var(--danger);">Delete</button>
           </div>
@@ -67,25 +68,6 @@ async function loadUsers() {
     }).join('');
   } catch (err) {
     showToast('error', 'Error', 'Failed to load users');
-  }
-}
-
-async function addCoins(userId, amount) {
-  try {
-    const res = await fetch(`${API_URL}/admin/user/${userId}/coins`, {
-      method: 'POST',
-      headers: {
-        'Content-Type': 'application/json',
-        'Authorization': `Bearer ${token}`
-      },
-      body: JSON.stringify({ amount })
-    });
-    if (!res.ok) throw new Error('Failed to update coins');
-    showToast('success', 'Success', `Updated user balance by ${amount} coins`);
-    loadUsers();
-    loadStats();
-  } catch (err) {
-    showToast('error', 'Error', err.message);
   }
 }
 
@@ -107,10 +89,6 @@ function openEditUser(encodedUser) {
         <div class="form-group">
           <label>Email</label>
           <input type="email" id="edit-email" value="${u.email}" required>
-        </div>
-        <div class="form-group">
-          <label>Coins</label>
-          <input type="number" id="edit-coins" value="${u.coins}" required>
         </div>
         <div class="form-group">
           <label>Role</label>
@@ -137,7 +115,6 @@ async function saveUser(e, userId) {
   e.preventDefault();
   const username = document.getElementById('edit-username').value;
   const email = document.getElementById('edit-email').value;
-  const coins = parseInt(document.getElementById('edit-coins').value);
   const role = document.getElementById('edit-role').value;
   const isActive = document.getElementById('edit-active').checked;
 
@@ -148,7 +125,7 @@ async function saveUser(e, userId) {
         'Content-Type': 'application/json',
         'Authorization': `Bearer ${token}`
       },
-      body: JSON.stringify({ username, email, coins, role, isActive })
+      body: JSON.stringify({ username, email, role, isActive })
     });
     
     if (!res.ok) {
@@ -316,8 +293,8 @@ async function loadBotPricing() {
       <div class="package-card" style="margin-bottom: 12px;" data-bot-id="${p.botId}">
         <div style="font-weight: 700; margin-bottom: 8px; font-size: 15px; color: var(--primary);">${p.displayName || p.name} (${p.botId})</div>
         <div class="form-group" style="margin-bottom: 8px;">
-          <label style="font-size: 12px;">Rent Cost (Coins)</label>
-          <input type="number" class="bot-cost-input" value="${p.cost}" style="padding: 6px 12px;">
+          <label style="font-size: 12px;">Rent Cost (UGX)</label>
+          <input type="number" class="bot-cost-input" value="${p.cost}" min="500" step="500" style="padding: 6px 12px;">
         </div>
         <div class="form-group" style="margin-bottom: 8px;">
           <label style="font-size: 12px;">Rent Duration (Days)</label>
@@ -386,7 +363,7 @@ async function loadPackages() {
               <h4 style="color: var(--primary); margin-bottom: 6px;">${p.name}</h4>
               <div style="font-size: 13px; color: var(--text-muted); margin-bottom: 4px;">Bot: ${p.botType === 'bot-one' ? 'Maddix Bot One' : 'Maddix Bot Two'}</div>
               <div style="font-size: 13px; color: var(--text-muted); margin-bottom: 4px;">Duration: <strong>${p.durationDays} Days</strong></div>
-              <div style="font-size: 15px; font-weight: 700; color: var(--warning); margin-top: 8px;">${p.price} Coins</div>
+              <div style="font-size: 15px; font-weight: 700; color: var(--warning); margin-top: 8px;">UGX ${Number(p.price).toLocaleString('en-UG')}</div>
             </div>
             <button class="btn btn-danger btn-sm" onclick="deletePackage('${p._id}')" style="margin-top: 12px; width: 100%;">Delete Package</button>
           </div>
@@ -653,4 +630,46 @@ function logout() {
   localStorage.removeItem('maddix_token');
   localStorage.removeItem('maddix_user');
   window.location.href = '/';
+}
+
+// ==================== PAYMENTS (LivePay) ====================
+async function loadPayments() {
+  const container = document.getElementById('admin-payments-list');
+  const summary = document.getElementById('admin-payments-summary');
+  if (!container) return;
+  try {
+    const res = await fetch(`${API_URL}/admin/payments`, {
+      headers: { 'Authorization': `Bearer ${token}` }
+    });
+    if (!res.ok) throw new Error('Failed to load payments');
+    const data = await res.json();
+    const list = data.payments || [];
+
+    if (summary) {
+      summary.innerHTML = `Confirmed revenue: <strong>UGX ${Number(data.stats.revenue || 0).toLocaleString('en-UG')}</strong>
+        across <strong>${data.stats.successful || 0}</strong> payment(s).`;
+    }
+
+    if (!list.length) {
+      container.innerHTML = '<div class="empty-state">No payments yet</div>';
+      return;
+    }
+
+    const colour = { success: 'var(--success)', failed: 'var(--danger)', pending: 'var(--warning)', expired: 'var(--text-muted)', cancelled: 'var(--text-muted)' };
+    container.innerHTML = `<div class="bot-list">${list.map(p => `
+      <div class="bot-item" style="display:flex;justify-content:space-between;align-items:center;gap:12px;flex-wrap:wrap;">
+        <div>
+          <strong>UGX ${Number(p.amount).toLocaleString('en-UG')}</strong>
+          <span style="color: var(--text-muted);">· ${p.planName} · ${p.botType}</span>
+          <div style="color: var(--text-muted); font-size: 12px; margin-top: 4px;">
+            ${new Date(p.createdAt).toLocaleString()} · ${p.user?.username || 'deleted user'} (${p.user?.email || '-'})
+            · payer ${p.payerMsisdn} · ${p.network} · ref <code>${p.reference}</code>
+          </div>
+          ${p.message ? `<div style="color: var(--text-muted); font-size: 12px;">${p.message}</div>` : ''}
+        </div>
+        <span style="color:${colour[p.status] || 'inherit'};font-weight:600;text-transform:capitalize;">${p.status}</span>
+      </div>`).join('')}</div>`;
+  } catch (err) {
+    container.innerHTML = `<div class="empty-state">${err.message}</div>`;
+  }
 }

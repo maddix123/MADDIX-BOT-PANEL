@@ -6,7 +6,6 @@ const userSchema = new mongoose.Schema({
   email: { type: String, required: true, unique: true, trim: true, lowercase: true },
   password: { type: String, required: true },
   role: { type: String, enum: ['user', 'admin'], default: 'user' },
-  coins: { type: Number, default: 0 },
   referralCode: { type: String, unique: true },
   referredBy: { type: mongoose.Schema.Types.ObjectId, ref: 'User', default: null },
   isActive: { type: Boolean, default: true },
@@ -23,21 +22,7 @@ userSchema.methods.comparePassword = async function(candidatePassword) {
   return bcrypt.compare(candidatePassword, this.password);
 };
 
-userSchema.methods.canDeploy = function(cost) {
-  return this.coins >= cost;
-};
-
-userSchema.methods.deductCoins = async function(amount, reason, botInstanceId) {
-  if (this.coins < amount) throw new Error('Insufficient coins');
-  this.coins -= amount;
-  await this.save();
-  return this;
-};
-
-userSchema.methods.addCoins = async function(amount, reason) {
-  this.coins += amount;
-  await this.save();
-  return this;
-};
+// The coin balance is gone: hiring a bot is paid for with mobile money
+// (see models/Payment.js and routes/payments.js).
 
 export default mongoose.model('User', userSchema);
