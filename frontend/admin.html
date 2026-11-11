@@ -49,9 +49,18 @@
     <!-- Bot Branding (admin-settable; injected into every bot on deploy/restart) -->
     <div class="section">
       <h2>Bot Branding</h2>
+      <div style="background:#132a1b;border:1px solid #2f6b45;border-radius:10px;padding:12px 14px;margin-bottom:16px;">
+        <strong style="color:#7ee2a8;">⚡ Saved instantly — no restart needed</strong>
+        <p style="opacity:.85;margin:6px 0 0;font-size:13px;">
+          Every save is published to <code>bots/shared-branding.json</code>, which
+          <em>every</em> bot process watches — bots already connected pick the change up
+          within ~3 seconds, and bots deployed later read the same file at startup.
+        </p>
+      </div>
       <p style="opacity:.7; margin-bottom:14px; font-size:14px;">
-        Applied to both bots. Changes take effect the next time a bot is started
-        or restarted — the panel writes these into each instance's config.
+        The <strong>promo link</strong> is appended to every outgoing message
+        (text and media captions). The <strong>WhatsApp channel</strong> fields drive the
+        "View Channel" button, which can only open a WhatsApp channel.
       </p>
       <div class="admin-grid">
         <div>

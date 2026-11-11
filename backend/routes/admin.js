@@ -6,6 +6,7 @@ import Bot from '../models/Bot.js';
 import Package from '../models/Package.js';
 import BotPricing from '../models/BotPricing.js';
 import Branding from '../models/Branding.js';
+import { publishBranding } from '../services/brandingBus.js';
 import { stopBot, restartBot } from '../services/botDeploy.js';
 import fs from 'fs';
 import path from 'path';
@@ -55,7 +56,11 @@ router.put('/branding', authenticate, requireAdmin, async (req, res) => {
     branding.updatedBy = req.user?._id || req.userId;
     await branding.save();
 
-    res.json({ success: true, branding });
+    // Push to every RUNNING bot immediately (no restart) and to every future one,
+    // by publishing to the shared file that each bot watches.
+    const published = publishBranding(branding);
+
+    res.json({ success: true, branding, published });
   } catch (err) {
     console.error('branding save error:', err);
     res.status(500).json({ error: 'Failed to save branding' });

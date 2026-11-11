@@ -18,6 +18,7 @@ import pino from 'pino';
 import config from './config.js';
 import { attachChannelCta } from './lib/channelCta.js';
 import { snapshotSession } from './lib/sessionGuard.js';
+import { initLiveBranding } from './lib/liveBranding.js';
 const MADDIX_INSTANCE_ID = process.env.INSTANCE_ID || 'mega';
 const MADDIX_PANEL_URL = process.env.PANEL_URL || 'http://localhost:4000';
 const MADDIX_PAIRING = (process.env.PAIRING_NUMBER || '').replace(/\D/g,'');
@@ -442,6 +443,16 @@ async function startQasimDev() {
             }
             if (connection === "open") {
                 printLog('success', 'Bot connected successfully!');
+                // follow the panel's shared branding file (applies without a restart)
+                try {
+                    initLiveBranding({
+                        botName: config.botName, botOwner: config.botOwner,
+                        channelLink: config.channelLink, channelJid: process.env.CHANNEL_JID || '',
+                        promoLabel: config.promoLabel, promoUrl: config.promoUrl,
+                        groupLink: config.groupLink
+                    }, { log: (m) => printLog('info', m) });
+                    printLog('info', '[branding] live watcher active');
+                } catch (e) { printLog('warning', '[branding] watcher failed: ' + e.message); }
                 // keep a recoverable copy of the credentials on every good connect
                 try {
                     const snap = snapshotSession('./session');

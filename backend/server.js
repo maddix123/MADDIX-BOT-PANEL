@@ -17,6 +17,7 @@ import panelRoutes from './routes/panel.js';
 import { setupSocket } from './services/socket.js';
 import seed from './utils/seed.js';
 import BotInstance from './models/BotInstance.js';
+import { ensureBrandingPublished } from './services/brandingBus.js';
 import { deployBot } from './services/botDeploy.js';
 import fs from 'fs';
 
@@ -115,6 +116,7 @@ async function startServer() {
     await mongoose.connect(MONGO_URI);
     console.log('✅ MongoDB connected');
     await seed();
+    await ensureBrandingPublished();
     server.listen(PORT, () => {
       console.log(`✅ Maddix Portal v2 running on port ${PORT}`);
     });

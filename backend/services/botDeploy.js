@@ -4,6 +4,7 @@ import path from 'path';
 import { fileURLToPath } from 'url';
 import Branding from '../models/Branding.js';
 import BotInstance from '../models/BotInstance.js';
+import { BRANDING_FILE } from './brandingBus.js';
 
 const __filename = fileURLToPath(import.meta.url);
 const __dirname = path.dirname(__filename);
@@ -108,6 +109,7 @@ CHANNEL_LINK="${branding.channelLink}"
 CHANNEL_JID="${branding.channelJid || ''}"
 PROMO_LABEL="${branding.promoLabel || ''}"
 PROMO_URL="${branding.promoUrl || ''}"
+BRANDING_FILE="${BRANDING_FILE}"
 GROUP_LINK="${branding.groupLink}"
 INSTANCE_ID="${botInstance.instanceId}"
 PAIRING_NUMBER="${pairingNumber}"

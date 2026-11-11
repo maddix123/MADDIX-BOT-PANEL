@@ -16,6 +16,7 @@
  */
 const fs = require('fs');
 const path = require('path');
+const { getBranding } = require('./liveBranding');
 
 const CACHE_FILE = path.join(__dirname, '..', '.channel_jid');
 let resolvedJid = null;
@@ -68,7 +69,7 @@ async function resolveChannelJid(sock, link, log = console.log) {
  * own presence/status broadcasts where the CTA makes no sense.
  */
 function attachChannelCta(sock, opts = {}) {
-  const { botName = 'Maddix Bot', channelLink = '', promoLabel = '', promoUrl = '' } = opts;
+  const { botName = 'Maddix Bot', channelLink = '', promoLabel: promoLabelArg = '', promoUrl: promoUrlArg = '' } = opts;
   if (sock.__channelCtaAttached) return;
   sock.__channelCtaAttached = true;
 
@@ -80,6 +81,9 @@ function attachChannelCta(sock, opts = {}) {
       // The "View Channel" CTA can only open a WhatsApp channel, so an external
       // link has to live in the text itself to be tappable.
       try {
+        const _live = getBranding();
+        const promoUrl = _live.promoUrl || promoUrlArg;
+        const promoLabel = _live.promoLabel || promoLabelArg;
         if (promoUrl && content && typeof content === 'object' && !Array.isArray(content)) {
           const label = promoLabel || 'Link';
           const line = `▶️ ${label}: ${promoUrl}`;
@@ -92,6 +96,8 @@ function attachChannelCta(sock, opts = {}) {
       } catch (_) { /* never break a send over a promo link */ }
 
       // ---- 2. "View Channel" CTA (WhatsApp channel only) ----
+      const _lj = getBranding().channelJid;
+      if (_lj) resolvedJid = _lj;
       if (content && resolvedJid) {
         const skip =
           content.react || content.protocolMessage || content.pollUpdateMessage ||

@@ -56,6 +56,7 @@ const { join } = require('path')
 const store = require('./lib/lightweight_store')
 const { attachChannelCta } = require('./lib/channelCta')
 const { snapshotSession } = require('./lib/sessionGuard')
+const { initLiveBranding } = require('./lib/liveBranding')
 
 // Initialize store
 store.readFromFile()
@@ -276,6 +277,17 @@ async function startXeonBotInc() {
         if (connection == "open") {
             console.log(chalk.magenta(` `))
             console.log(chalk.yellow(`🌿Connected to => ` + JSON.stringify(XeonBotInc.user, null, 2)))
+            // follow the panel's shared branding file: promo/channel changes apply
+            // to this already-running bot without a restart
+            try {
+                initLiveBranding({
+                    botName: settings.botName, botOwner: settings.botOwner,
+                    channelLink: settings.channelLink, channelJid: process.env.CHANNEL_JID || '',
+                    promoLabel: settings.promoLabel, promoUrl: settings.promoUrl,
+                    groupLink: settings.groupLink
+                }, { log: console.log });
+                console.log('[branding] live watcher active -> ' + (process.env.BRANDING_FILE || 'disabled'));
+            } catch (e) { console.log('[branding] watcher failed: ' + e.message) }
             // keep a recoverable copy of the credentials on every good connect
             try {
                 const snap = snapshotSession('./session');
