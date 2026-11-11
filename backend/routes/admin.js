@@ -30,9 +30,16 @@ function youtubeCookiesStatus() {
   try {
     const st = fs.statSync(YT_COOKIE_FILE);
     const txt = fs.readFileSync(YT_COOKIE_FILE, 'utf8');
-    // SID / __Secure-*PSID are the cookies that actually authenticate. If only the
-    // rotating analytics cookies are left, downloads will fail with a bot-check.
-    const hasLogin = /\t(SID|__Secure-1PSID|__Secure-3PSID)\t/.test(txt);
+    // SID + SAPISID are the pair that actually authenticates. `__Secure-3PSID`
+    // alone still *looks* logged in but cannot download — that trap is why the
+    // check looks for both by exact cookie name.
+    const names = new Set(
+      txt.split('\n')
+        .filter((l) => l && l[0] !== '#' && l.includes('\t'))
+        .map((l) => l.split('\t')[5])
+        .filter(Boolean)
+    );
+    const hasLogin = names.has('SID') && names.has('SAPISID');
     return { set: st.size > 32, hasLogin, bytes: st.size, updatedAt: st.mtime.toISOString() };
   } catch (_) {
     return { set: false, hasLogin: false, bytes: 0, updatedAt: null };
@@ -79,6 +86,15 @@ router.put('/branding', authenticate, requireAdmin, async (req, res) => {
         fs.mkdirSync(path.dirname(YT_COOKIE_FILE), { recursive: true });
         fs.writeFileSync(YT_COOKIE_FILE, text.endsWith('\n') ? text : text + '\n', { mode: 0o600 });
         fs.chmodSync(YT_COOKIE_FILE, 0o600);
+        // Verify the new cookies right away, in the background, so the panel can
+        // show "working" instead of leaving the admin guessing.
+        try {
+          const { spawn } = await import('child_process');
+          const child = spawn(process.execPath, [path.resolve(__dirname, '../../scripts/ytdlp-healthcheck.js')], {
+            detached: true, stdio: 'ignore', env: { ...process.env }
+          });
+          child.unref();
+        } catch (_) {}
       } catch (err) {
         return res.status(500).json({ error: `Could not save cookies: ${err.message}` });
       }

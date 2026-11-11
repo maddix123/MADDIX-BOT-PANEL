@@ -23,7 +23,9 @@ const CRED = path.join(ROOT, 'credentials');
 const MASTER = path.join(CRED, 'youtube-cookies.txt');
 const OUT = path.join(CRED, 'download-health.json');
 const BIN = fs.existsSync('/usr/local/bin/yt-dlp-pot') ? '/usr/local/bin/yt-dlp-pot' : 'yt-dlp';
-const TEST_URL = process.env.HEALTH_TEST_URL || 'https://www.youtube.com/watch?v=dQw4w9WgXcQ';
+// A short, ancient, always-available video. The probe does a REAL download
+// (metadata-only checks pass even when the cookies are dead, so they lie).
+const TEST_URL = process.env.HEALTH_TEST_URL || 'https://www.youtube.com/watch?v=jNQXAC9IVRw';
 
 function write(result) {
   try {
@@ -37,10 +39,13 @@ function write(result) {
 
 function main() {
   const started = Date.now();
+  const outDir = fs.mkdtempSync(path.join(os.tmpdir(), 'maddix-health-'));
   const args = [
     '-q', '--no-warnings', '--no-playlist', '--no-progress',
-    '--no-cache-dir', '--simulate', '--skip-download',
-    '--print', '%(title)s'
+    '--no-cache-dir', '--no-simulate',
+    '-f', 'bestaudio/best', '-x', '--audio-format', 'mp3',
+    '--print', '%(title)s',
+    '-o', path.join(outDir, 'probe.%(ext)s')
   ];
 
   let jar = null;
@@ -62,6 +67,7 @@ function main() {
   });
 
   if (jar) { try { fs.unlinkSync(jar); } catch (_) {} }
+  try { fs.rmSync(outDir, { recursive: true, force: true }); } catch (_) {}
 
   const stderr = (res.stderr || '').trim();
   const stdout = (res.stdout || '').trim();

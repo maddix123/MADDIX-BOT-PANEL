@@ -140,7 +140,10 @@
           &ldquo;Download blocked&rdquo; / &ldquo;Sign in to confirm you&rsquo;re not a bot&rdquo;.
           Paste a <code>cookies.txt</code> exported while logged in to YouTube (browser extension
           &ldquo;Get cookies.txt LOCALLY&rdquo;), then save. The file is stored <code>0600</code> on the server,
-          never inside the database, and never shown again.
+          never inside the database, never shown again &mdash; and it is <strong>read-only</strong> for the
+          downloader, which works on a throwaway copy each time so it can never damage your login.
+          With a dedicated account the cookies last months; the checker below re-tests every 6 hours
+          and tells you the moment they die.
         </p>
         <div id="yt-cookies-status" style="font-size:13px;margin-bottom:4px;opacity:.9;">Status: checking…</div>
         <div id="yt-health-status" style="font-size:13px;margin-bottom:8px;opacity:.9;">Downloader: not checked yet</div>

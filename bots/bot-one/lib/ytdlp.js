@@ -118,7 +118,15 @@ function cookieArgs() {
 function hasLoginCookies(file) {
   try {
     const txt = fs.readFileSync(file, 'utf8');
-    return /\t(SID|__Secure-1PSID|__Secure-3PSID)\t/.test(txt);
+    const names = new Set(
+      txt.split('\n')
+        .filter((l) => l && l[0] !== '#' && l.includes('\t'))
+        .map((l) => l.split('\t')[5])
+        .filter(Boolean)
+    );
+    // SID + SAPISID are the pair that actually authenticates a Google session.
+    // `__Secure-3PSID` alone looks like a login but is not one.
+    return names.has('SID') && names.has('SAPISID');
   } catch (_) {
     return false;
   }
