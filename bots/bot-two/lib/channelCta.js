@@ -17,6 +17,7 @@
 import fs from "fs";
 import path from "path";
 import { getBranding, getPromoLinks } from './liveBranding.js';
+import { buildPromoBlock } from './promoBlock.js';
 import { fileURLToPath } from "url";
 
 const __dirname = path.dirname(fileURLToPath(import.meta.url));
@@ -107,11 +108,10 @@ function attachChannelCta(sock, opts = {}) {
             const body = isText ? content.text : content.caption;
             const missing = links.filter((l) => !body.includes(l.url));
             if (missing.length) {
-              const block = missing.map((l) => {
-                const icon = String(l.icon || '').trim();
-                return `${icon ? icon + ' ' : ''}${l.label || 'Link'}: ${l.url}`;
-              }).join('\n');
-              const next = `${body}\n\n${block}`;
+              // styled, tappable block (admin can switch to plain from the panel)
+              const block = buildPromoBlock(missing, { style: _live.promoStyle || 'fancy' });
+              // a media message without a caption starts straight with the block
+              const next = body.trim() ? `${body}\n\n${block}` : block;
               if (isText) content.text = next;
               else content.caption = next;
             }

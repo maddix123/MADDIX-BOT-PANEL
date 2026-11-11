@@ -20,6 +20,7 @@ const state = {
   promoIcon: '',
   promoUrl: '',
   promoLinks: [],          // several links, listed on every reply
+  promoStyle: 'fancy',     // 'fancy' = styled cards, 'plain' = one line each
   promoAsButton: true,
   songAsDocument: true,
   preferFastSongs: true,
@@ -63,7 +64,7 @@ function getPromoLinks() {
 function apply(obj) {
   if (!obj || typeof obj !== 'object') return false;
   let changed = false;
-  for (const key of ['botName', 'botOwner', 'channelLink', 'channelJid', 'promoLabel', 'promoIcon', 'promoUrl', 'groupLink']) {
+  for (const key of ['botName', 'botOwner', 'channelLink', 'channelJid', 'promoLabel', 'promoIcon', 'promoUrl', 'groupLink', 'promoStyle']) {
     if (typeof obj[key] === 'string' && obj[key] !== state[key]) {
       state[key] = obj[key];
       changed = true;

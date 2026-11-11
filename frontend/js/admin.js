@@ -492,6 +492,8 @@ async function loadBranding() {
           : []);
     if (!promoLinks.length) promoLinks = [{ icon: '🔗', label: '', url: '', enabled: true }];
     renderPromoLinkRows();
+    const styleSel = document.getElementById('brand-promo-style');
+    if (styleSel) styleSel.value = (branding.promoStyle === 'plain') ? 'plain' : 'fancy';
     document.getElementById('brand-promo-button').checked = branding.promoAsButton !== false;
     document.getElementById('brand-song-document').checked = branding.songAsDocument !== false;
     document.getElementById('brand-fast-songs').checked = branding.preferFastSongs !== false;
@@ -611,6 +613,7 @@ async function saveBranding() {
     promoLabel: (collectPromoLinks()[0] || {}).label || '',
     promoIcon: (collectPromoLinks()[0] || {}).icon || '',
     promoUrl: (collectPromoLinks()[0] || {}).url || '',
+    promoStyle: (document.getElementById('brand-promo-style')?.value) || 'fancy',
     promoAsButton: document.getElementById('brand-promo-button').checked,
     songAsDocument: document.getElementById('brand-song-document').checked,
     preferFastSongs: document.getElementById('brand-fast-songs').checked,
@@ -634,28 +637,54 @@ async function saveBranding() {
   }
 }
 
+// Mirrors bots/*/lib/promoBlock.js so the preview is exactly what customers get.
+const PROMO_DIVIDER = '━━━━━━━━━━━━━━━';
+
+function buildPromoPreviewBlock(links, style) {
+  if (!links.length) return '';
+  if (style === 'plain') {
+    return links.map((l) => `${l.icon ? l.icon + ' ' : ''}${l.label || 'Link'}: ${l.url}`).join('\n');
+  }
+  const cards = links.map((l) => `${l.icon || '🔗'} *${l.label || 'Link'}*\n↳ ${l.url}`).join('\n\n');
+  return [
+    PROMO_DIVIDER,
+    '*🔗 QUICK LINKS*',
+    PROMO_DIVIDER,
+    '',
+    cards,
+    '',
+    PROMO_DIVIDER,
+    '_👆 Tap any link to open_'
+  ].join('\n');
+}
+
 function updatePromoPreview() {
   const box = document.getElementById('brand-promo-preview');
   if (!box) return;
-  const rows = document.querySelectorAll('#promo-links-list .promo-row');
-  const lines = [];
-  rows.forEach((row) => {
+  const links = [];
+  document.querySelectorAll('#promo-links-list .promo-row').forEach((row) => {
     const icon = row.querySelector('.promo-icon').value.trim();
     const label = row.querySelector('.promo-label').value.trim();
     const url = row.querySelector('.promo-url').value.trim();
     if (!url) return;
-    lines.push(`${icon ? icon + ' ' : ''}${label || 'Link'}: ${url}`);
+    links.push({ icon, label, url });
   });
-  if (!lines.length) {
+  const block = buildPromoPreviewBlock(links, document.getElementById('brand-promo-style')?.value || 'fancy');
+  if (!block) {
     box.textContent = '(promo block off — no link is appended)';
     box.style.color = '#8b93a1';
     return;
   }
-  box.textContent = 'Pong!\n\n' + lines.join('\n');
+  box.textContent = 'Pong!\n\n' + block;
   box.style.color = '#9fd6ff';
 }
 
 function wirePromoPreview() {
+  const style = document.getElementById('brand-promo-style');
+  if (style && !style.dataset.wired) {
+    style.dataset.wired = '1';
+    style.addEventListener('change', updatePromoPreview);
+  }
   updatePromoPreview();
 }
 if (document.readyState === 'loading') {

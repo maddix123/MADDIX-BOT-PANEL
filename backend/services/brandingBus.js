@@ -9,7 +9,7 @@ const __dirname = path.dirname(fileURLToPath(import.meta.url));
 // later — read exactly the same values.
 export const BRANDING_FILE = path.join(__dirname, '../../bots/shared-branding.json');
 
-const FIELDS = ['botName', 'botOwner', 'ownerNumber', 'packname', 'author', 'channelLink', 'channelJid', 'promoLabel', 'promoIcon', 'promoUrl', 'promoAsButton', 'songAsDocument', 'preferFastSongs', 'groupLink'];
+const FIELDS = ['botName', 'botOwner', 'ownerNumber', 'packname', 'author', 'channelLink', 'channelJid', 'promoLabel', 'promoIcon', 'promoUrl', 'promoAsButton', 'songAsDocument', 'preferFastSongs', 'groupLink', 'promoStyle'];
 
 /**
  * Normalised promo links, in the order the admin arranged them.

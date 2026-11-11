@@ -39,6 +39,10 @@ const brandingSchema = new mongoose.Schema({
   // from a linked device, which looks like "the bot stopped replying". Turn it on
   // only after `.btntest` proves your account renders the buttons.
   promoAsButton: { type: Boolean, default: false },
+  // How the promo links are drawn on every reply:
+  //   'fancy' (default) = divider + bold label cards + "tap to open" footer
+  //   'plain'           = one "icon Label: url" line per link (old look)
+  promoStyle: { type: String, enum: ['fancy', 'plain'], default: 'fancy' },
   // .song / .video delivery: a real file with its proper name, or the inline player.
   songAsDocument: { type: Boolean, default: true },
   // .song speed policy: true = SoundCloud/Audius first (2-4 s), false = YouTube first (10-15 s).

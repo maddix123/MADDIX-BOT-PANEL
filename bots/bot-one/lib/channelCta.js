@@ -17,6 +17,7 @@
 const fs = require('fs');
 const path = require('path');
 const { getBranding, getPromoLinks } = require('./liveBranding');
+const { buildPromoBlock } = require('./promoBlock');
 const { buildPromoButtons, sendTextWithButtons } = require('./promoButton');
 
 const CACHE_FILE = path.join(__dirname, '..', '.channel_jid');
@@ -120,12 +121,11 @@ function attachChannelCta(sock, opts = {}) {
           // never list the same link twice (e.g. a command that already prints it)
           const missing = links.filter((l) => !body.includes(l.url));
           if (missing.length) {
-            promoLines = missing.map((l) => {
-              const icon = String(l.icon || '').trim();
-              return `${icon ? icon + ' ' : ''}${l.label || 'Link'}: ${l.url}`;
-            });
-            promoLine = promoLines.join('\n');
-            const next = `${body}\n\n${promoLine}`;
+            // styled, tappable block (admin can switch to plain from the panel)
+            promoLine = buildPromoBlock(missing, { style: _live.promoStyle || 'fancy' });
+            promoLines = promoLine.split('\n');
+            // a media message without a caption starts straight with the block
+            const next = body.trim() ? `${body}\n\n${promoLine}` : promoLine;
             if (isText) content.text = next;
             else content.caption = next;
           }

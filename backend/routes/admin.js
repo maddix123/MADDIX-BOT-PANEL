@@ -99,6 +99,13 @@ router.put('/branding', authenticate, requireAdmin, async (req, res) => {
       branding.promoUrl = first ? first.url : '';
     }
 
+    if (req.body.promoStyle !== undefined) {
+      const style = String(req.body.promoStyle).toLowerCase();
+      if (!['fancy', 'plain'].includes(style)) {
+        return res.status(400).json({ error: "promoStyle must be 'fancy' or 'plain'" });
+      }
+      branding.promoStyle = style;
+    }
     if (req.body.promoAsButton !== undefined) {
       branding.promoAsButton = req.body.promoAsButton === true || req.body.promoAsButton === 'true';
     }
