@@ -62,8 +62,50 @@ function findCookieFile() {
   return null;
 }
 
+/**
+ * LIVE cookies straight out of the browser profile that is signed into YouTube.
+ *
+ * A pasted cookies.txt dies within hours because Google keeps rotating the
+ * __Secure-*PSIDTS cookies and only a real browser session keeps them fresh.
+ * The browser on this box is logged in, so yt-dlp reads the profile directly on
+ * every run: no pasting, no expiry, nothing to maintain.
+ *
+ * Override with YTDLP_COOKIES_FROM_BROWSER="chrome:/path/to/profile".
+ */
+const BROWSER_PROFILE_CANDIDATES = [
+  process.env.YTDLP_COOKIES_FROM_BROWSER,
+  'chrome:/home/maddix/.config/google-chrome',
+  'chromium:/home/maddix/.config/chromium'
+].filter(Boolean);
+
+/** ["--cookies-from-browser", "<browser>:<profile>"] when a usable profile exists. */
+function browserCookieArgs() {
+  for (const raw of BROWSER_PROFILE_CANDIDATES) {
+    const spec = String(raw).trim();
+    const idx = spec.indexOf(':');
+    if (idx < 1) continue;
+    const browser = spec.slice(0, idx);
+    const profile = spec.slice(idx + 1);
+    try {
+      // a usable profile has a Default/ (or Profile N/) directory with a Cookies db
+      if (!fs.existsSync(profile)) continue;
+      const hasDb = fs.readdirSync(profile).some((entry) => {
+        const db = path.join(profile, entry, 'Cookies');
+        return /^(Default|Profile )/.test(entry) && fs.existsSync(db);
+      });
+      if (!hasDb) continue;
+      return { args: ['--cookies-from-browser', spec], spec, browser };
+    } catch (_) {}
+  }
+  return { args: [], spec: null, browser: null };
+}
+
 /** A per-run, throwaway copy of the master cookie jar. */
 function makeJarCopy() {
+  // live browser cookies win: they never go stale
+  const live = browserCookieArgs();
+  if (live.spec) return { args: live.args, jar: null, src: `browser:${live.spec}` };
+
   const src = findCookieFile();
   if (!src) return { args: [], jar: null, src: null };
   try {
@@ -108,10 +150,11 @@ function dropJar(jar) {
   try { fs.unlinkSync(jar); } catch (_) {}
 }
 
-/** Kept for error classification: is a cookie file present at all? */
+/** Kept for error classification: do we have any credentials at all? */
 function cookieArgs() {
+  const live = browserCookieArgs();
   const file = findCookieFile();
-  return { args: [], file };
+  return { args: [], file, browser: live.spec };
 }
 
 /** Does the master still contain the cookies that actually log in? */
@@ -133,6 +176,19 @@ function hasLoginCookies(file) {
 }
 
 function cookiesStatus() {
+  // live browser session first — it outlives any pasted file
+  const live = browserCookieArgs();
+  if (live.spec) {
+    return {
+      set: true,
+      hasLogin: true,
+      browser: true,
+      browserProfile: live.spec,
+      file: null,
+      bytes: 0,
+      updatedAt: null
+    };
+  }
   for (const c of COOKIE_CANDIDATES) {
     try {
       if (fs.existsSync(c)) {
@@ -147,7 +203,7 @@ function cookiesStatus() {
       }
     } catch (_) {}
   }
-  return { set: false, hasLogin: false, file: COOKIE_CANDIDATES[0] || null };
+  return { set: false, hasLogin: false, browser: false, file: COOKIE_CANDIDATES[0] || null };
 }
 
 // WhatsApp rejects files over ~64MB; stop before yt-dlp eats the disk.
@@ -226,7 +282,7 @@ function run(args, timeoutMs, log = () => {}, signal = null) {
       if (/Sign in to confirm|not a bot/i.test(stderr)) {
         e.reason = 'botCheck';
         e.botCheck = true;
-        e.needsCookies = !cookieArgs().file;
+        e.needsCookies = !cookieArgs().file && !cookieArgs().browser;
       } else if (/Requested format is not available|no video formats found|SABR/i.test(stderr)) {
         e.reason = 'noFormats';
       } else if (/Private video|Video unavailable|removed by the uploader|age-restricted|members-only/i.test(stderr)) {
@@ -234,7 +290,7 @@ function run(args, timeoutMs, log = () => {}, signal = null) {
       } else if (/HTTP Error 403/i.test(stderr)) {
         e.reason = 'forbidden';
         e.botCheck = true;
-        e.needsCookies = !cookieArgs().file;
+        e.needsCookies = !cookieArgs().file && !cookieArgs().browser;
       } else {
         e.reason = 'other';
       }
@@ -327,14 +383,22 @@ async function downloadAudio(url, opts = {}) {
       ];
       let stdout;
       try {
-        try {
-          ({ stdout } = await run(audioArgs([]), timeoutMs, log));
-        } catch (err) {
-          if (!/format is not available/i.test(err.message)) throw err;
-          // some tracks only expose audio via specific clients — try explicit picks
-          log('[yt-dlp] retrying audio with explicit bestaudio');
-          ({ stdout } = await run(audioArgs(['-f', 'bestaudio/best']), timeoutMs, log));
+        // Ask for an audio-only stream up front. Without -f, yt-dlp picks the
+        // default video+audio format, which YouTube often refuses with
+        // "Requested format is not available" — that cost us a full wasted
+        // attempt (and seconds of latency) on every music-video track.
+        const FORMATS = ['bestaudio/best', 'bestaudio*/best', 'best'];
+        let lastErr;
+        for (let i = 0; i < FORMATS.length && stdout === undefined; i++) {
+          try {
+            ({ stdout } = await run(audioArgs(['-f', FORMATS[i]]), timeoutMs, log));
+          } catch (err) {
+            lastErr = err;
+            if (!/format is not available/i.test(err.message)) throw err;
+            log(`[yt-dlp] format "${FORMATS[i]}" unavailable, trying next`);
+          }
         }
+        if (stdout === undefined) throw lastErr || new Error('no usable audio format');
       } finally {
         mergeJar(jar.src, jar.jar);
         dropJar(jar.jar);

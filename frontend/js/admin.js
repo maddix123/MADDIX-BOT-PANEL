@@ -507,6 +507,12 @@ async function loadBranding() {
 function renderCookiesStatus(info) {
   const el = document.getElementById('yt-cookies-status');
   if (!el) return;
+  if (info && info.browser) {
+    el.innerHTML = `Cookies: <span style="color:#7ee2a8;">live from the logged-in browser</span> ` +
+      `(<code>${info.browser}</code>) — the browser refreshes them, so they should not expire. ` +
+      `The pasted file stays as a fallback.`;
+    return;
+  }
   if (info && info.set && info.hasLogin) {
     el.innerHTML = `Cookies: <span style="color:#7ee2a8;">login cookies on file</span> ` +
       `(${(info.bytes / 1024).toFixed(1)} KB, saved ${new Date(info.updatedAt).toLocaleString()})`;

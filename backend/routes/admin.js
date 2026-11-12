@@ -28,6 +28,26 @@ const YT_COOKIE_FILE = path.resolve(__dirname, '../../credentials/youtube-cookie
 
 const DOWNLOAD_HEALTH_FILE = path.resolve(__dirname, '../../credentials/download-health.json');
 
+/**
+ * Live cookies can also come from a logged-in browser profile on this box, which
+ * never expires (Google rotates the PSIDTS cookies; only the browser refreshes
+ * them). Report that first so the panel stops nagging for pastes.
+ */
+function browserCookieSource() {
+  const spec = process.env.YTDLP_COOKIES_FROM_BROWSER || 'chrome:/home/maddix/.config/google-chrome';
+  const idx = spec.indexOf(':');
+  if (idx < 1) return null;
+  const profile = spec.slice(idx + 1);
+  try {
+    const hasDb = fs.readdirSync(profile).some((e) =>
+      /^(Default|Profile )/.test(e) && fs.existsSync(path.join(profile, e, 'Cookies'))
+    );
+    return hasDb ? spec : null;
+  } catch (_) {
+    return null;
+  }
+}
+
 function youtubeCookiesStatus() {
   try {
     const st = fs.statSync(YT_COOKIE_FILE);
@@ -37,10 +57,11 @@ function youtubeCookiesStatus() {
       hasLogin: hasLoginCookies(txt),
       count: countCookies(txt),
       bytes: st.size,
-      updatedAt: st.mtime.toISOString()
+      updatedAt: st.mtime.toISOString(),
+      browser: browserCookieSource()
     };
   } catch (_) {
-    return { set: false, hasLogin: false, bytes: 0, updatedAt: null };
+    return { set: false, hasLogin: false, bytes: 0, updatedAt: null, browser: browserCookieSource() };
   }
 }
 

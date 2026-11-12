@@ -48,8 +48,23 @@ function main() {
     '-o', path.join(outDir, 'probe.%(ext)s')
   ];
 
+  // Live cookies from the browser profile win: they are refreshed by the browser
+  // itself, so unlike a pasted cookies.txt they do not expire.
+  const browserSpec = process.env.YTDLP_COOKIES_FROM_BROWSER || 'chrome:/home/maddix/.config/google-chrome';
+  const browserUsable = (() => {
+    const idx = browserSpec.indexOf(':');
+    if (idx < 1) return false;
+    const profile = browserSpec.slice(idx + 1);
+    try {
+      return fs.readdirSync(profile).some((e) =>
+        /^(Default|Profile )/.test(e) && fs.existsSync(path.join(profile, e, 'Cookies'))
+      );
+    } catch (_) { return false; }
+  })();
+  if (browserUsable) args.push('--cookies-from-browser', browserSpec);
+
   let jar = null;
-  if (fs.existsSync(MASTER)) {
+  if (!browserUsable && fs.existsSync(MASTER)) {
     jar = path.join(os.tmpdir(), `maddix-health-${process.pid}.txt`);
     try {
       fs.copyFileSync(MASTER, jar);
@@ -77,6 +92,7 @@ function main() {
     return write({
       ok: true,
       reason: 'ok',
+      cookieSource: browserUsable ? `browser:${browserSpec}` : (jar ? 'file' : 'none'),
       fallbackOk: true,
       title: stdout.split('\n').filter(Boolean).pop(),
       checkedAt: new Date().toISOString(),
