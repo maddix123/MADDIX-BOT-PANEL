@@ -84,6 +84,9 @@ async function helpCommand(sock, chatId, message) {
 ║ ➤ .pmblocker setmsg <text>
 ║ ➤ .setmention <reply to msg>
 ║ ➤ .mention <on/off>
+║ ➤ .autopost  (post to group / status / channel on a schedule)
+║ ➤ .autopost list | .autopost stop
+║ ➤ .end autopost  (cancel a setup)
 ╚═══════════════════╝
 
 ╔═══════════════════╗

@@ -134,6 +134,10 @@ async function startXeonBotInc() {
             keepAliveIntervalMs: 10000,
         })
 
+        // The autopost scheduler needs the CURRENT socket (it is replaced on
+        // every reconnect), so keep a pointer that is always up to date.
+        global.maddixSock = XeonBotInc
+
         // Save credentials when they update
         XeonBotInc.ev.on('creds.update', saveCreds)
 

@@ -1,0 +1,702 @@
+/**
+ * .autopost — schedule posts to a group, your status or the WhatsApp channel.
+ *
+ * The wizard (exactly as the owner asked for it):
+ *
+ *   .autopost                     open the wizard
+ *   1 | 2 | 3 | 1,2 | 1,2,3       where to post   (1 group, 2 status, 3 channel)
+ *   <when>                        when to post    ("20:30", "in 30", "2h", "now")
+ *   <repeat>                      repeat or 1     ("1", "repeat", "7d", "5 every 2h")
+ *   <content>                     what to post    (text, photo, video, audio, sticker)
+ *   .end autopost                 abort at ANY step
+ *
+ * Extras (not part of the wizard, but needed once something is scheduled):
+ *   .autopost list                what is scheduled in this chat
+ *   .autopost stop                stop everything scheduled in this chat
+ *
+ * Owner only. Jobs are backed by the parent process: they survive a normal
+ * reconnect, and are written to data/autopost.json so a bot restart keeps them.
+ */
+const fs = require('fs');
+const path = require('path');
+const settings = require('../settings.js');
+const isOwnerOrSudo = require('../lib/isOwner');
+const { resolveChannelJid } = require('../lib/channelCta');
+
+let downloadMediaMessage = null;
+try {
+  ({ downloadMediaMessage } = require('@whiskeysockets/baileys'));
+} catch (err) {
+  console.error('[autopost] baileys media helper unavailable:', err.message);
+}
+
+const DATA_DIR = path.join(__dirname, '..', 'data');
+const STATE_FILE = path.join(DATA_DIR, 'autopost.json');
+const MEDIA_DIR = path.join(DATA_DIR, 'autopost-media');
+
+const TZ_OFFSET_MIN = 180; // Africa/Kampala = UTC+3, no DST
+const SESSION_TTL_MS = 15 * 60 * 1000; // an abandoned setup expires after 15 min
+const TICK_MS = 10000;
+
+const sessions = new Map(); // `${chatId}|${senderId}` -> { step, data, at }
+let state = { jobs: [] };
+
+// ---------------------------------------------------------------- persistence
+function ensureDirs() {
+  try {
+    if (!fs.existsSync(DATA_DIR)) fs.mkdirSync(DATA_DIR, { recursive: true });
+    if (!fs.existsSync(MEDIA_DIR)) fs.mkdirSync(MEDIA_DIR, { recursive: true });
+  } catch (e) {}
+}
+
+function load() {
+  ensureDirs();
+  try {
+    const raw = JSON.parse(fs.readFileSync(STATE_FILE, 'utf8'));
+    state = { jobs: Array.isArray(raw.jobs) ? raw.jobs : [] };
+  } catch (e) {
+    state = { jobs: [] };
+  }
+}
+
+function save() {
+  try {
+    ensureDirs();
+    fs.writeFileSync(STATE_FILE, JSON.stringify(state, null, 2));
+  } catch (e) {
+    console.error('[autopost] could not save state:', e.message);
+  }
+}
+
+// ------------------------------------------------------------------- helpers
+const TARGET_NAMES = { group: 'Group', status: 'Status', channel: 'Channel' };
+
+function fmtDateTime(d) {
+  // Render in Uganda time regardless of the server's clock setting
+  const t = new Date(new Date(d).getTime() + TZ_OFFSET_MIN * 60000);
+  const days = ['Sun', 'Mon', 'Tue', 'Wed', 'Thu', 'Fri', 'Sat'];
+  const hh = String(t.getUTCHours()).padStart(2, '0');
+  const mm = String(t.getUTCMinutes()).padStart(2, '0');
+  return `${days[t.getUTCDay()]} ${t.getUTCDate()}/${t.getUTCMonth() + 1} at ${hh}:${mm}`;
+}
+
+function fmtInterval(ms) {
+  const m = Math.round(ms / 60000);
+  if (m % 1440 === 0) return `${m / 1440} day${m / 1440 === 1 ? '' : 's'}`;
+  if (m % 60 === 0) return `${m / 60} hour${m / 60 === 1 ? '' : 's'}`;
+  return `${m} minute${m === 1 ? '' : 's'}`;
+}
+
+/** "15m" "2h" "1d" "30 min" "2 hours" "90" (bare number = minutes) -> ms */
+function parseDuration(text) {
+  if (!text) return null;
+  const m = String(text).toLowerCase().match(/(\d+(?:\.\d+)?)\s*(d|day|days|h|hr|hrs|hour|hours|m|min|mins|minute|minutes)?/);
+  if (!m) return null;
+  const n = parseFloat(m[1]);
+  if (!Number.isFinite(n) || n <= 0) return null;
+  const unit = (m[2] || 'm').toLowerCase();
+  if (unit.startsWith('d')) return n * 86400000;
+  if (unit.startsWith('h')) return n * 3600000;
+  return n * 60000;
+}
+
+/** "20:30" / "8:30pm" / "now" / "in 30" / "2h" -> Date (Uganda time for clocks) */
+function parseWhen(text) {
+  const raw = String(text || '').trim().toLowerCase();
+  if (!raw) return null;
+
+  if (/^(now|sasa|immediately)$/.test(raw)) return new Date(Date.now() + 5000);
+
+  // "in 30", "in 2h", "after 15m"
+  const delay = raw.match(/^(?:in|after)\s+(.+)$/);
+  if (delay) {
+    const ms = parseDuration(delay[1]);
+    if (ms) return new Date(Date.now() + ms);
+    return null;
+  }
+
+  // "tomorrow 08:00"
+  const tomorrow = raw.match(/^tomorrow\s+(\d{1,2})(?::(\d{2}))?\s*(am|pm)?$/);
+  // "20:30", "8:30pm", "08:00"
+  const clock = raw.match(/^(\d{1,2})(?::(\d{2}))?\s*(am|pm)?$/);
+  const m = tomorrow || clock;
+  if (m) {
+    let hour = parseInt(m[1], 10);
+    const min = parseInt(m[2] || '0', 10);
+    const ampm = (tomorrow ? m[3] : m[3]) || null;
+    if (ampm === 'pm' && hour < 12) hour += 12;
+    if (ampm === 'am' && hour === 12) hour = 0;
+    if (hour > 23 || min > 59) return null;
+
+    const nowUtc = Date.now();
+    const nowLocal = new Date(nowUtc + TZ_OFFSET_MIN * 60000);
+    let targetLocalMs =
+      Date.UTC(nowLocal.getUTCFullYear(), nowLocal.getUTCMonth(), nowLocal.getUTCDate(), hour, min, 0) -
+      TZ_OFFSET_MIN * 60000;
+    if (tomorrow) targetLocalMs += 86400000;
+    while (targetLocalMs <= nowUtc + 1000) targetLocalMs += 86400000; // already passed -> next day
+    return new Date(targetLocalMs);
+  }
+
+  // bare duration like "30" / "2h"
+  const ms = parseDuration(raw);
+  if (ms) return new Date(Date.now() + ms);
+  return null;
+}
+
+/**
+ * "1" | "repeat" | "7d" | "5 every 2h" | "every 2h" | "3d every 6h"
+ * -> { count, intervalMs, label, endless }
+ */
+function parseRepeat(text) {
+  const raw = String(text || '').trim().toLowerCase();
+  if (!raw) return null;
+
+  if (/^(1|once|one|kamwe)$/.test(raw)) {
+    return { count: 1, intervalMs: 0, endless: false, label: 'once' };
+  }
+  if (/^(repeat|daily|every day|everyday|always|endeleza)$/.test(raw)) {
+    return { count: Infinity, intervalMs: 86400000, endless: true, label: 'every day (until stopped)' };
+  }
+
+  // "<days>d" -> daily for that many days
+  const daysOnly = raw.match(/^(\d+(?:\.\d+)?)\s*d(?:ays?)?$/);
+  if (daysOnly) {
+    const days = Math.max(1, Math.round(parseFloat(daysOnly[1])));
+    return { count: days, intervalMs: 86400000, endless: false, label: `every day for ${days} day${days === 1 ? '' : 's'}` };
+  }
+
+  // "<count> every <interval>"
+  const countEvery = raw.match(/^(\d+)\s*(?:times?)?\s*(?:every|after|each|kila)\s+(.+)$/);
+  if (countEvery) {
+    const count = Math.max(1, parseInt(countEvery[1], 10));
+    const intervalMs = parseDuration(countEvery[2]);
+    if (!intervalMs) return null;
+    return { count, intervalMs, endless: false, label: `${count} time${count === 1 ? '' : 's'}, every ${fmtInterval(intervalMs)}` };
+  }
+
+  // "<days>d every <interval>"
+  const daysEvery = raw.match(/^(\d+(?:\.\d+)?)\s*d(?:ays?)?\s*(?:every|after|each)\s+(.+)$/);
+  if (daysEvery) {
+    const days = Math.max(1, parseFloat(daysEvery[1]));
+    const intervalMs = parseDuration(daysEvery[2]);
+    if (!intervalMs) return null;
+    const count = Math.max(1, Math.floor((days * 86400000) / intervalMs));
+    return { count, intervalMs, endless: false, label: `for ${days} day${days === 1 ? '' : 's'}, every ${fmtInterval(intervalMs)}` };
+  }
+
+  // "every <interval>" -> endless
+  const everyOnly = raw.match(/^(?:every|after|each)\s+(.+)$/);
+  if (everyOnly) {
+    const intervalMs = parseDuration(everyOnly[1]);
+    if (!intervalMs) return null;
+    return { count: Infinity, intervalMs, endless: true, label: `every ${fmtInterval(intervalMs)} (until stopped)` };
+  }
+
+  // "30m" / "2h" on its own = every 30 minutes / every 2 hours, until stopped
+  const bareUnit = raw.match(/^(\d+(?:\.\d+)?)\s*(m|min|mins|minute|minutes|h|hr|hrs|hour|hours)$/);
+  if (bareUnit) {
+    const intervalMs = parseDuration(raw);
+    if (intervalMs) return { count: Infinity, intervalMs, endless: true, label: `every ${fmtInterval(intervalMs)} (until stopped)` };
+  }
+
+  // bare number = that many repeats, default spacing 24h
+  const bare = raw.match(/^(\d+)$/);
+  if (bare) {
+    const count = parseInt(bare[1], 10);
+    if (count === 1) return { count: 1, intervalMs: 0, endless: false, label: 'once' };
+    return { count, intervalMs: 86400000, endless: false, label: `${count} times, every day` };
+  }
+
+  return null;
+}
+
+// ------------------------------------------------------------------- messages
+async function say(sock, chatId, text, quoted) {
+  try {
+    await sock.sendMessage(chatId, { text }, quoted ? { quoted } : undefined);
+  } catch (e) {
+    console.error('[autopost] send failed:', e.message);
+  }
+}
+
+function menuWhere() {
+  return [
+    '📮 *AUTOPOST* — step 1 of 4',
+    '',
+    'Where should I post?',
+    '',
+    '1️⃣ Group',
+    '2️⃣ Status',
+    '3️⃣ Channel',
+    '',
+    'Reply with *1*, *2*, *3* — or several: *1,2,3*',
+    '',
+    '_Send_ *.end autopost* _to cancel._'
+  ].join('\n');
+}
+
+function menuWhen() {
+  return [
+    '🕒 *Step 2 of 4* — when should it post?',
+    '',
+    '• A clock time: *20:30* or *8:30pm* (Uganda time, today — tomorrow if it has passed)',
+    '• A delay: *in 30* (minutes) or *in 2h*',
+    '• Or *now*',
+    '',
+    '_Send_ *.end autopost* _to cancel._'
+  ].join('\n');
+}
+
+function menuRepeat() {
+  return [
+    '🔁 *Step 3 of 4* — repeat or 1?',
+    '',
+    '• *1* — post once',
+    '• *repeat* — every day, until you stop it',
+    '• *7d* — every day for 7 days',
+    '• *5 every 2h* — 5 posts, two hours apart',
+    '• *every 6h* — every 6 hours, until you stop it',
+    '• *3d every 6h* — for 3 days, every 6 hours',
+    '',
+    '_Send_ *.end autopost* _to cancel._'
+  ].join('\n');
+}
+
+function menuContent() {
+  return [
+    '📝 *Step 4 of 4* — what should I post?',
+    '',
+    'Send the *text*, or send the *photo / video / audio / sticker* now (a caption is kept).',
+    '',
+    '_Send_ *.end autopost* _to cancel._'
+  ].join('\n');
+}
+
+// ----------------------------------------------------------------- media save
+function mediaInfo(message) {
+  const m = message.message || {};
+  const wrapped = m.ephemeralMessage?.message || m.viewOnceMessage?.message || m.viewOnceMessageV2?.message || m;
+  if (wrapped.imageMessage) return { kind: 'image', node: wrapped.imageMessage, ext: 'jpg', mimetype: wrapped.imageMessage.mimetype || 'image/jpeg' };
+  if (wrapped.videoMessage) return { kind: 'video', node: wrapped.videoMessage, ext: 'mp4', mimetype: wrapped.videoMessage.mimetype || 'video/mp4' };
+  if (wrapped.audioMessage) return { kind: 'audio', node: wrapped.audioMessage, ext: 'mp3', mimetype: wrapped.audioMessage.mimetype || 'audio/mpeg' };
+  if (wrapped.stickerMessage) return { kind: 'sticker', node: wrapped.stickerMessage, ext: 'webp', mimetype: wrapped.stickerMessage.mimetype || 'image/webp' };
+  if (wrapped.documentMessage) return { kind: 'document', node: wrapped.documentMessage, ext: 'bin', mimetype: wrapped.documentMessage.mimetype || 'application/octet-stream' };
+  return null;
+}
+
+async function downloadTo(sock, message, jobId, info) {
+  if (!downloadMediaMessage) throw new Error('media download helper missing');
+  const buffer = await downloadMediaMessage(message, 'buffer', {}, {
+    logger: { info() {}, error() {}, warn() {}, debug() {}, trace() {}, child() { return this; } },
+    reuploadRequest: sock.updateMediaMessage
+  });
+  if (!buffer || !buffer.length) throw new Error('could not download that media');
+  ensureDirs();
+  const file = path.join(MEDIA_DIR, `${jobId}.${info.ext}`);
+  fs.writeFileSync(file, buffer);
+  return file;
+}
+
+// -------------------------------------------------------------------- posting
+function payloadFor(content) {
+  const caption = content.text || '';
+  switch (content.kind) {
+    case 'text':
+      return { text: caption };
+    case 'image':
+      return { image: fs.readFileSync(content.file), caption };
+    case 'video':
+      return { video: fs.readFileSync(content.file), caption };
+    case 'audio':
+      return { audio: fs.readFileSync(content.file), mimetype: content.mimetype || 'audio/mpeg' };
+    case 'sticker':
+      return { sticker: fs.readFileSync(content.file) };
+    case 'document':
+      return {
+        document: fs.readFileSync(content.file),
+        mimetype: content.mimetype || 'application/octet-stream',
+        fileName: content.fileName || path.basename(content.file)
+      };
+    default:
+      return null;
+  }
+}
+
+function statusJidList(sock) {
+  const out = new Set();
+  const stores = [sock?.store?.contacts, global.store?.contacts].filter(Boolean);
+  for (const contacts of stores) {
+    for (const id of Object.keys(contacts)) {
+      if (id.endsWith('@s.whatsapp.net') || id.endsWith('@lid')) out.add(id);
+    }
+  }
+  const owner = String(settings.ownerNumber || '').replace(/\D/g, '');
+  if (owner) out.add(`${owner}@s.whatsapp.net`);
+  return [...out];
+}
+
+async function postOnce(sock, job) {
+  const content = job.content || {};
+  const results = [];
+
+  for (const target of job.targets) {
+    try {
+      if (target === 'group') {
+        if (!String(job.chatId || '').endsWith('@g.us')) {
+          results.push('group: skipped (this job was not started in a group)');
+          continue;
+        }
+        if (content.kind === 'text') {
+          await sock.sendMessage(job.chatId, { text: content.text });
+        } else {
+          await sock.sendMessage(job.chatId, payloadFor(content));
+        }
+        results.push('group: ok');
+      } else if (target === 'status') {
+        if (!['text', 'image', 'video'].includes(content.kind)) {
+          results.push(`status: skipped (WhatsApp status cannot carry a ${content.kind})`);
+          continue;
+        }
+        const payload = content.kind === 'text' ? { text: content.text } : payloadFor(content);
+        await sock.sendMessage('status@broadcast', payload, {
+          statusJidList: statusJidList(sock),
+          backgroundColor: '#000000',
+          font: 1
+        });
+        results.push('status: ok');
+      } else if (target === 'channel') {
+        const channelJid = await resolveChannelJid(sock, settings.channelLink, () => {});
+        if (!channelJid) {
+          results.push('channel: skipped (could not resolve the channel)');
+          continue;
+        }
+        if (content.kind === 'text') {
+          await sock.sendMessage(channelJid, { text: content.text });
+        } else {
+          await sock.sendMessage(channelJid, payloadFor(content));
+        }
+        results.push('channel: ok');
+      }
+    } catch (err) {
+      results.push(`${target}: failed (${err.message})`);
+      console.error(`[autopost] ${target} post failed:`, err.message);
+    }
+  }
+
+  job.sent = (job.sent || 0) + 1;
+  job.lastRunAt = new Date().toISOString();
+  job.lastResult = results.join(' | ');
+
+  if (job.endless) {
+    job.nextAt = new Date(Date.now() + job.intervalMs).toISOString();
+  } else if (job.sent < job.count) {
+    job.nextAt = new Date(Date.now() + (job.intervalMs || 86400000)).toISOString();
+  } else {
+    job.active = false;
+    job.nextAt = null;
+    if (job.content && job.content.file) {
+      try { fs.unlinkSync(job.content.file); } catch (e) {}
+    }
+  }
+  save();
+  return results;
+}
+
+// Always-on scheduler: one light timer for every job in this process.
+function startScheduler(getSock) {
+  if (startScheduler.__started) return;
+  startScheduler.__started = true;
+  load();
+
+  setInterval(async () => {
+    const now = Date.now();
+    // drop expired wizard sessions
+    for (const [key, s] of sessions) {
+      if (now - s.at > SESSION_TTL_MS) sessions.delete(key);
+    }
+
+    const due = state.jobs.filter((j) => j.active && j.nextAt && new Date(j.nextAt).getTime() <= now);
+    if (!due.length) return;
+
+    const sock = typeof getSock === 'function' ? getSock() : null;
+    if (!sock) return; // not connected yet — try again on the next tick
+
+    for (const job of due) {
+      try {
+        job.running = true;
+        const results = await postOnce(sock, job);
+        console.log(`[autopost] ${job.id} sent ${job.sent}/${job.endless ? '∞' : job.count} -> ${results.join(', ')}`);
+      } catch (err) {
+        console.error('[autopost] job failed:', err.message);
+        job.lastError = err.message;
+        job.nextAt = new Date(Date.now() + 5 * 60000).toISOString();
+      } finally {
+        job.running = false;
+        save();
+      }
+    }
+  }, TICK_MS);
+}
+
+// -------------------------------------------------------------------- wizard
+function sessionKey(chatId, senderId) {
+  return `${chatId}|${senderId}`;
+}
+
+function isActive(chatId, senderId) {
+  const s = sessions.get(sessionKey(chatId, senderId));
+  if (!s) return false;
+  if (Date.now() - s.at > SESSION_TTL_MS) {
+    sessions.delete(sessionKey(chatId, senderId));
+    return false;
+  }
+  return true;
+}
+
+function summary(job) {
+  const where = job.targets.map((t) => TARGET_NAMES[t]).join(', ');
+  const rep = job.endless
+    ? `every ${fmtInterval(job.intervalMs)} until you stop it`
+    : job.count === 1
+      ? 'once'
+      : `${job.count} times, every ${fmtInterval(job.intervalMs)}`;
+  const what =
+    job.content.kind === 'text'
+      ? `text (${job.content.text.length} characters)`
+      : `${job.content.kind}${job.content.text ? ' with caption' : ''}`;
+
+  return [
+    '✅ *AUTOPOST SCHEDULED*',
+    '',
+    `📍 Where: *${where}*`,
+    `🕒 First post: *${fmtDateTime(job.nextAt)}*`,
+    `🔁 Repeat: *${rep}*`,
+    `📝 Content: ${what}`,
+    `🆔 Job: ${job.id}`,
+    '',
+    'The bot must stay online for it to run.',
+    'Send *.autopost list* to see it, *.autopost stop* to cancel it.'
+  ].join('\n');
+}
+
+async function finish(sock, chatId, quoted, session) {
+  const d = session.data;
+  const job = {
+    id: `AP${Date.now().toString().slice(-6)}`,
+    chatId,
+    targets: d.targets,
+    nextAt: d.when.toISOString(),
+    intervalMs: d.repeat.intervalMs || 86400000,
+    count: d.repeat.endless ? null : d.repeat.count,
+    endless: !!d.repeat.endless,
+    sent: 0,
+    active: true,
+    createdAt: new Date().toISOString(),
+    content: d.content
+  };
+  state.jobs.push(job);
+  save();
+  await say(sock, chatId, summary(job), quoted);
+}
+
+async function step(sock, message, ctx) {
+  const key = sessionKey(ctx.chatId, ctx.senderId);
+  const session = sessions.get(key);
+  const text = (ctx.rawText || '').trim();
+  const quoted = message;
+
+  if (session) session.at = Date.now();
+
+  // ---------------------------------------------------------------- cancel
+  if (/^\.end\s*autopost$/i.test(text)) {
+    sessions.delete(key);
+    await say(sock, ctx.chatId, '🛑 Autopost setup cancelled. Nothing was scheduled.', quoted);
+    return true;
+  }
+
+  // ------------------------------------------------------------------ start
+  if (/^\.autopost\s*$/i.test(text)) {
+    if (sessions.has(key)) {
+      await say(sock, ctx.chatId, '⚠️ You already have an autopost setup open — answer the question, or send *.end autopost* to cancel it.', quoted);
+      return true;
+    }
+    sessions.set(key, { step: 'where', data: {}, at: Date.now() });
+    await say(sock, ctx.chatId, menuWhere(), quoted);
+    return true;
+  }
+
+  // ------------------------------------------- list / stop (any time)
+  if (/^\.autopost\s+(list|jobs)$/i.test(text)) {
+    const mine = state.jobs.filter((j) => j.chatId === ctx.chatId && j.active);
+    if (!mine.length) {
+      await say(sock, ctx.chatId, '📭 Nothing scheduled in this chat.', quoted);
+      return true;
+    }
+    const lines = mine.map(
+      (j, i) =>
+        `${i + 1}. ${j.targets.map((t) => TARGET_NAMES[t]).join('+')} · next ${fmtDateTime(j.nextAt)} · ` +
+        `${j.endless ? 'endless' : `${j.sent || 0}/${j.count}`} · ${j.content.kind} · ${j.id}`
+    );
+    await say(sock, ctx.chatId, `📋 *Scheduled in this chat*\n\n${lines.join('\n')}`, quoted);
+    return true;
+  }
+
+  if (/^\.autopost\s+(stop|off|cancel)$/i.test(text)) {
+    const mine = state.jobs.filter((j) => j.chatId === ctx.chatId && j.active);
+    mine.forEach((j) => {
+      j.active = false;
+      j.nextAt = null;
+      if (j.content && j.content.file) {
+        try { fs.unlinkSync(j.content.file); } catch (e) {}
+      }
+    });
+    save();
+    sessions.delete(key);
+    await say(
+      sock,
+      ctx.chatId,
+      mine.length ? `🛑 Stopped ${mine.length} autopost job${mine.length === 1 ? '' : 's'} in this chat.` : '📭 Nothing was scheduled here.',
+      quoted
+    );
+    return true;
+  }
+
+  if (!session) return false;
+
+  // --------------------------------------------- inside the wizard, step by step
+  // A dot-command that is not .end autopost should not be eaten as an answer.
+  if (text.startsWith('.') && !/^\.end\s*autopost$/i.test(text)) {
+    await say(
+      sock,
+      ctx.chatId,
+      '⚠️ You are in the middle of *.autopost*. Answer the question, or send *.end autopost* to cancel first.',
+      quoted
+    );
+    return true;
+  }
+
+  if (session.step === 'where') {
+    const picked = [...new Set((text.match(/[1-3]/g) || []).map(Number))].sort();
+    if (!picked.length) {
+      await say(sock, ctx.chatId, '❓ Reply *1* (group), *2* (status), *3* (channel) — or several like *1,2,3*.', quoted);
+      return true;
+    }
+    const map = { 1: 'group', 2: 'status', 3: 'channel' };
+    let targets = picked.map((n) => map[n]);
+    let note = '';
+
+    if (targets.includes('group') && !String(ctx.chatId).endsWith('@g.us')) {
+      targets = targets.filter((t) => t !== 'group');
+      note = '\n\nℹ️ Group posting only works when you start *.autopost* inside that group — so I left group out.';
+      if (!targets.length) {
+        await say(sock, ctx.chatId, '❓ You picked only *group*, but this is not a group chat. Start *.autopost* inside the group, or pick 2 (status) / 3 (channel).' + note, quoted);
+        return true;
+      }
+    }
+
+    session.data.targets = targets;
+    session.step = 'when';
+    await say(
+      sock,
+      ctx.chatId,
+      `✅ Where: *${targets.map((t) => TARGET_NAMES[t]).join(', ')}*${note}\n\n${menuWhen()}`,
+      quoted
+    );
+    return true;
+  }
+
+  if (session.step === 'when') {
+    const when = parseWhen(text);
+    if (!when) {
+      await say(sock, ctx.chatId, '❓ I could not read that time. Try *20:30*, *8:30pm*, *in 30*, *in 2h* or *now*.', quoted);
+      return true;
+    }
+    session.data.when = when;
+    session.step = 'repeat';
+    await say(sock, ctx.chatId, `✅ First post: *${fmtDateTime(when)}*\n\n${menuRepeat()}`, quoted);
+    return true;
+  }
+
+  if (session.step === 'repeat') {
+    const repeat = parseRepeat(text);
+    if (!repeat) {
+      await say(sock, ctx.chatId, '❓ Try *1*, *repeat*, *7d*, *5 every 2h*, *every 6h* or *3d every 6h*.', quoted);
+      return true;
+    }
+    session.data.repeat = repeat;
+    session.step = 'content';
+    await say(sock, ctx.chatId, `✅ Repeat: *${repeat.label}*\n\n${menuContent()}`, quoted);
+    return true;
+  }
+
+  if (session.step === 'content') {
+    const info = mediaInfo(message);
+
+    if (info) {
+      const jobId = `AP${Date.now().toString().slice(-6)}`;
+      try {
+        const file = await downloadTo(sock, message, jobId, info);
+        session.data.content = {
+          kind: info.kind,
+          file,
+          mimetype: info.mimetype,
+          fileName: info.node.fileName || path.basename(file),
+          text: (info.node.caption || '').trim()
+        };
+      } catch (err) {
+        await say(sock, ctx.chatId, `❌ I could not save that media (${err.message}). Send it again, or send text instead.`, quoted);
+        return true;
+      }
+    } else if (text) {
+      session.data.content = { kind: 'text', text };
+    } else {
+      await say(sock, ctx.chatId, '❓ Send the text, or a photo/video/audio/sticker.', quoted);
+      return true;
+    }
+
+    sessions.delete(key);
+    await finish(sock, ctx.chatId, quoted, session);
+    return true;
+  }
+
+  // Unknown step — start over rather than getting stuck
+  sessions.delete(key);
+  await say(sock, ctx.chatId, '⚠️ That setup got out of sync, so I cleared it. Send *.autopost* to start again.', quoted);
+  return true;
+}
+
+/**
+ * Called from main.js for every incoming message.
+ * Returns true when the message was consumed by the wizard.
+ */
+async function handle(sock, message, ctx) {
+  const text = (ctx.rawText || '').trim();
+  const looksLikeAutopost = /^\.autopost(\s+(list|jobs|stop|off|cancel))?\s*$/i.test(text);
+  const isEnd = /^\.end\s*autopost$/i.test(text);
+  const inSession = isActive(ctx.chatId, ctx.senderId);
+
+  if (!looksLikeAutopost && !isEnd && !inSession) return false;
+
+  // Owner-only: posting to status/channel is far too powerful for anyone else.
+  if (!ctx.isOwner) {
+    if (looksLikeAutopost || isEnd) {
+      await say(sock, ctx.chatId, '❌ *.autopost* is owner-only.', message);
+      return true;
+    }
+    return false;
+  }
+
+  return step(sock, message, ctx);
+}
+
+module.exports = {
+  handle,
+  isActive,
+  startScheduler,
+  // exported for tests
+  parseWhen,
+  parseRepeat,
+  parseDuration,
+  _state: () => state
+};

@@ -35,6 +35,10 @@ const ytdl = require('ytdl-core');
 const axios = require('axios');
 const ffmpeg = require('fluent-ffmpeg');
 const { isSudo } = require('./lib/index');
+const autopost = require('./commands/autopost');
+// One scheduler per bot process; index.js keeps global.maddixSock pointing at
+// the live socket (it changes on every reconnect).
+autopost.startScheduler(() => global.maddixSock);
 const isOwnerOrSudo = require('./lib/isOwner');
 const { autotypingCommand, isAutotypingEnabled, handleAutotypingForMessage, handleAutotypingForCommand, showTypingAfterCommand } = require('./commands/autotyping');
 const { autoreadCommand, isAutoreadEnabled, handleAutoread } = require('./commands/autoread');
@@ -253,6 +257,28 @@ async function handleMessages(sock, messageUpdate, printLog) {
                 });
             }
             return;
+        }
+
+        // ------------------------------------------------------------------
+        // .autopost wizard. Must run BEFORE the tic-tac-toe digits check:
+        // the wizard answers are literally "1", "1,2", "1,2,3" and would
+        // otherwise be swallowed as game moves. While a setup is open every
+        // message belongs to it, and .end autopost aborts at any step.
+        // ------------------------------------------------------------------
+        {
+            try {
+                const handled = await autopost.handle(sock, message, {
+                    chatId,
+                    senderId,
+                    rawText,
+                    userMessage,
+                    isGroup,
+                    isOwner: isOwnerOrSudoCheck
+                });
+                if (handled) return;
+            } catch (err) {
+                console.error('[autopost] handler error:', err.message);
+            }
         }
 
         // First check if it's a game move
