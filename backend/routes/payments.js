@@ -15,6 +15,7 @@ import Package from '../models/Package.js';
 import BotInstance from '../models/BotInstance.js';
 import { syncPayment, isExpired } from '../services/paymentSync.js';
 import { fulfilHire } from '../services/hire.js';
+import { awardBot } from '../services/award.js';
 import {
   collectMoney,
   minAmount,
@@ -64,12 +65,48 @@ router.post(
       const errors = validationResult(req);
       if (!errors.isEmpty()) return res.status(400).json({ error: 'Validation failed', details: errors.array() });
 
+      const { botType, instanceName, phoneNumber, packageId } = req.body;
+      const payerPhone = req.body.payerPhone || phoneNumber;
+
+      // ---------------------------------------------------------------------
+      // Admins are never charged. Every account with role 'admin' gets its bots
+      // for free, straight away — no LivePay prompt, no wallet balance, and it
+      // keeps working even if mobile money is not configured at all.
+      // ---------------------------------------------------------------------
+      if (req.user.role === 'admin') {
+        const adminBot = await Bot.findOne({ botId: botType, isActive: true });
+        if (!adminBot) return res.status(400).json({ error: 'That bot is not available right now' });
+
+        let adminPkg = null;
+        if (packageId && packageId !== 'default') {
+          adminPkg = await Package.findById(packageId).catch(() => null);
+          if (adminPkg && adminPkg.botType !== botType) adminPkg = null;
+        }
+        const adminPlan = planFor(adminBot, adminPkg);
+
+        const awarded = await awardBot({
+          actor: req.user,
+          target: req.user,
+          botType,
+          instanceName,
+          phoneNumber,
+          durationDays: adminPlan.durationDays,
+          note: `Admin hire (${adminPlan.planName}) — free, no payment`,
+          botInstances: req.app.get('botInstances'),
+          io: req.app.get('io'),
+          source: 'admin-self'
+        });
+
+        return res.status(201).json({
+          free: true,
+          message: 'Admin account — bot deployed free, no payment needed.',
+          instance: awarded.instance
+        });
+      }
+
       if (!isConfigured()) {
         return res.status(503).json({ error: 'Payments are not configured yet. Please contact support.' });
       }
-
-      const { botType, instanceName, phoneNumber, packageId } = req.body;
-      const payerPhone = req.body.payerPhone || phoneNumber;
 
       if (!isValidUgandaNumber(payerPhone)) {
         return res.status(400).json({ error: `Enter a valid Uganda mobile money number, e.g. +256 7XX XXX XXX` });

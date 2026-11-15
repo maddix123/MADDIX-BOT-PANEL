@@ -9,6 +9,7 @@ import Branding from '../models/Branding.js';
 import { publishBranding } from '../services/brandingBus.js';
 import { normaliseCookies, hasLoginCookies, countCookies } from '../services/cookies.js';
 import { stopBot, restartBot } from '../services/botDeploy.js';
+import { awardBot, resolveUser } from '../services/award.js';
 import Payment from '../models/Payment.js';
 import fs from 'fs';
 import path from 'path';
@@ -293,6 +294,81 @@ router.delete('/user/:id', authenticate, requireAdmin, async (req, res) => {
     res.json({ message: 'User and all their bot instances deleted successfully' });
   } catch (err) {
     res.status(500).json({ error: 'Failed to delete user' });
+  }
+});
+
+// ==================== FREE BOTS (ADMIN AWARDS) ====================
+
+// Give a bot to ANY user for free — no payment, no Mobile Money reference.
+//   POST /api/admin/bot/award
+//   { userId | email | username, botType, instanceName?, phoneNumber, durationDays? }
+// durationDays may be a number or the string 'lifetime'.
+router.post('/bot/award', authenticate, requireAdmin, async (req, res) => {
+  try {
+    const { userId, email, username, botType, instanceName, phoneNumber, durationDays, note } = req.body || {};
+
+    if (!['bot-one', 'bot-two'].includes(botType)) {
+      return res.status(400).json({ error: 'Pick a valid bot type (bot-one or bot-two)' });
+    }
+    const phone = String(phoneNumber || '').replace(/[\s\-]/g, '').replace(/^\+/, '');
+    if (!/^[0-9]{9,15}$/.test(phone)) {
+      return res.status(400).json({ error: 'Enter the WhatsApp number the bot will run on, e.g. 2567XXXXXXXX' });
+    }
+
+    const target = await resolveUser({ userId, email, username });
+    if (!target) return res.status(404).json({ error: 'No such user — check the username or email' });
+
+    const result = await awardBot({
+      actor: req.user,
+      target,
+      botType,
+      instanceName: (instanceName || '').trim() || undefined,
+      phoneNumber: phone,
+      durationDays: durationDays === undefined ? 30 : durationDays,
+      note: note || '',
+      botInstances: req.app.get('botInstances'),
+      io: req.app.get('io'),
+      source: 'admin-panel'
+    });
+
+    res.status(201).json({
+      message: `Free bot awarded to ${target.username}`,
+      ...result
+    });
+  } catch (err) {
+    console.error('[ADMIN] award bot failed:', err.message);
+    res.status(err.status || 500).json({ error: err.message || 'Failed to award the bot' });
+  }
+});
+
+// Who can receive a bot + which bots exist (drives the award form in the panel).
+router.get('/award/options', authenticate, requireAdmin, async (req, res) => {
+  try {
+    const [users, bots] = await Promise.all([
+      User.find().select('username email role isActive botInstances').sort({ username: 1 }),
+      Bot.find({ isActive: true }).select('botId displayName cost durationDays')
+    ]);
+    res.json({
+      users: users.map((u) => ({
+        _id: u._id,
+        username: u.username,
+        email: u.email,
+        role: u.role,
+        isActive: u.isActive,
+        bots: (u.botInstances || []).length
+      })),
+      bots,
+      durations: [
+        { value: 7, label: '7 days' },
+        { value: 30, label: '30 days' },
+        { value: 90, label: '90 days' },
+        { value: 180, label: '180 days' },
+        { value: 365, label: '1 year' },
+        { value: 'lifetime', label: 'Lifetime (never expires)' }
+      ]
+    });
+  } catch (err) {
+    res.status(500).json({ error: 'Failed to load award options' });
   }
 });
 

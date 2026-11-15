@@ -9,6 +9,11 @@ const botInstanceSchema = new mongoose.Schema({
   status: { type: String, enum: ['pending', 'connecting', 'waiting_for_pairing', 'connected', 'disconnected', 'error', 'restarting'], default: 'pending' },
   pairingCode: { type: String, default: null },
   cost: { type: Number, default: 5 },
+  // Free bots (admin awards / admin's own bots): no payment was ever taken.
+  comped: { type: Boolean, default: false },
+  awardedBy: { type: mongoose.Schema.Types.ObjectId, ref: 'User', default: null },
+  awardNote: { type: String, default: '' },
+  lifetime: { type: Boolean, default: false },
   processId: { type: Number },
   logs: [{ level: String, message: String, timestamp: { type: Date, default: Date.now } }],
   maxRestarts: { type: Number, default: 5 },

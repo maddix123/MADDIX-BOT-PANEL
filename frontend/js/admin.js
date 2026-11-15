@@ -13,7 +13,12 @@ document.addEventListener('DOMContentLoaded', () => {
   loadPackages();
   loadBranding();
   loadPayments();
+  loadAwardOptions();
 });
+
+const MY_USER = (() => {
+  try { return JSON.parse(localStorage.getItem('maddix_user') || '{}'); } catch (_) { return {}; }
+})();
 
 // ==================== STATS ====================
 async function loadStats() {
@@ -60,6 +65,7 @@ async function loadUsers() {
             </div>
           </div>
           <div style="display: flex; align-items: center; gap: 8px; flex-wrap: wrap;">
+            <button class="btn btn-secondary btn-sm" onclick="focusAwardFor('${u._id}')" title="Give this user a bot for free">🎁 Free bot</button>
             <button class="btn btn-primary btn-sm" onclick="openEditUser('${userJson}')">Edit</button>
             <button class="btn btn-danger btn-sm" onclick="deleteUser('${u._id}')" style="background: var(--danger);">Delete</button>
           </div>
@@ -179,11 +185,12 @@ async function loadBots() {
         <div class="bot-item">
           <div>
             <strong>${b.name}</strong> <span style="font-size: 11px; color: var(--text-muted);">(${b.instanceId})</span>
+            ${b.comped ? '<span class="status-badge" style="font-size:10px;background:rgba(168,85,247,.18);color:#c9b4ff;border:1px solid #6d4bb0;">FREE</span>' : ''}
             <div style="color: var(--text-muted); font-size: 13px; margin-top: 4px;">
               Owner: <strong>${b.user?.username || 'Deleted User'}</strong> (${b.user?.email || 'N/A'})
             </div>
             <div style="color: var(--text-muted); font-size: 12px; margin-top: 2px;">
-              Type: ${b.botType} | Phone: ${b.phoneNumber || 'Not bound'} | Expires: <span style="color: var(--warning); font-weight: 600;">${expDate}</span> (${b.durationDays} days)
+              Type: ${b.botType} | Phone: ${b.phoneNumber || 'Not bound'} | Expires: <span style="color: var(--warning); font-weight: 600;">${b.lifetime ? 'Never' : expDate}</span> (${b.lifetime ? 'lifetime, free' : `${b.durationDays} days${b.comped ? ', free' : ''}`})
             </div>
             ${b.pairingCode ? `<div style="margin-top: 4px; font-size: 12px; color: var(--primary);">Pairing Code: <strong>${b.pairingCode}</strong></div>` : ''}
           </div>
@@ -759,5 +766,119 @@ async function loadPayments() {
       </div>`).join('')}</div>`;
   } catch (err) {
     container.innerHTML = `<div class="empty-state">${err.message}</div>`;
+  }
+}
+
+// ==================== FREE BOTS (ADMIN AWARDS) ====================
+// Rule 1: an admin can give a bot to any user, free.
+// Rule 2: every admin gets their own bots free (handled server-side in
+//         /api/payments/initiate, so nothing to do here).
+let awardOptions = { users: [], bots: [], durations: [] };
+
+async function loadAwardOptions() {
+  const sel = document.getElementById('award-user');
+  if (!sel) return;
+  try {
+    const res = await fetch(`${API_URL}/admin/award/options`, {
+      headers: { 'Authorization': `Bearer ${token}` }
+    });
+    if (!res.ok) throw new Error('Failed to load users');
+    awardOptions = await res.json();
+
+    const me = MY_USER && MY_USER._id;
+    const users = awardOptions.users || [];
+    sel.innerHTML = '';
+
+    const byId = (id) => users.find((u) => u._id === id);
+    if (me && byId(me)) {
+      const u = byId(me);
+      sel.innerHTML += `<option value="${u._id}">— myself — ${u.username} (${u.email})</option>`;
+    }
+    const rest = users.filter((u) => u._id !== me);
+    if (rest.length) {
+      sel.innerHTML += '<option disabled>──────────</option>';
+      rest.forEach((u) => {
+        const tag = u.role === 'admin' ? ' [admin]' : '';
+        const off = u.isActive ? '' : ' — disabled';
+        sel.innerHTML += `<option value="${u._id}">${u.username} (${u.email})${tag}${off} · ${u.bots} bot${u.bots === 1 ? '' : 's'}</option>`;
+      });
+    }
+    if (!users.length) sel.innerHTML = '<option value="">No users yet</option>';
+
+    const typeSel = document.getElementById('award-bot-type');
+    if (typeSel && awardOptions.bots && awardOptions.bots.length) {
+      typeSel.innerHTML = awardOptions.bots
+        .map((b) => `<option value="${b.botId}">${b.displayName || b.botId}</option>`)
+        .join('');
+    }
+  } catch (err) {
+    sel.innerHTML = '<option value="">Could not load users</option>';
+  }
+}
+
+function focusAwardFor(userId) {
+  const sel = document.getElementById('award-user');
+  if (!sel) return;
+  if (![...sel.options].some((o) => o.value === userId)) return loadAwardOptions();
+  sel.value = userId;
+  document.getElementById('award-section')?.scrollIntoView({ behavior: 'smooth', block: 'start' });
+  document.getElementById('award-phone')?.focus();
+}
+
+async function awardFreeBot() {
+  const btn = document.getElementById('award-submit');
+  const out = document.getElementById('award-result');
+  const userId = document.getElementById('award-user').value;
+  const botType = document.getElementById('award-bot-type').value;
+  const instanceName = document.getElementById('award-name').value.trim();
+  const phoneNumber = document.getElementById('award-phone').value.trim();
+  const durationDays = document.getElementById('award-duration').value;
+  const note = document.getElementById('award-note').value.trim();
+
+  if (!userId) { showToast('error', 'No user', 'Pick who receives the bot'); return; }
+  if (!/^\+?[0-9\s\-]{9,20}$/.test(phoneNumber)) {
+    showToast('error', 'Number needed', 'Enter the WhatsApp number the bot will run on');
+    return;
+  }
+
+  btn.disabled = true;
+  btn.textContent = 'Deploying…';
+  if (out) out.innerHTML = '<span style="opacity:.7;">Creating the bot…</span>';
+
+  try {
+    const res = await fetch(`${API_URL}/admin/bot/award`, {
+      method: 'POST',
+      headers: {
+        'Content-Type': 'application/json',
+        'Authorization': `Bearer ${token}`
+      },
+      body: JSON.stringify({ userId, botType, instanceName, phoneNumber, durationDays, note })
+    });
+    const data = await res.json();
+    if (!res.ok) throw new Error(data.error || 'Award failed');
+
+    const i = data.instance;
+    const freeFor = i.lifetime ? 'lifetime' : `${i.durationDays} days`;
+    if (out) {
+      out.innerHTML = `
+        <div style="background:#132a1b;border:1px solid #2f6b45;border-radius:8px;padding:10px 12px;">
+          ✅ <strong>${data.user.username}</strong> now has <strong>${i.name}</strong><br>
+          <span style="opacity:.8;">ID <code>${i.instanceId}</code> · free for ${freeFor} · no payment taken</span><br>
+          <span style="opacity:.8;">It is connecting now — the pairing code appears in All Bots / on their dashboard.</span>
+        </div>`;
+    }
+    showToast('success', 'Free bot awarded', `${i.name} → ${data.user.username}`);
+    document.getElementById('award-phone').value = '';
+    document.getElementById('award-name').value = '';
+    document.getElementById('award-note').value = '';
+    loadBots();
+    loadStats();
+    loadAwardOptions();
+  } catch (err) {
+    if (out) out.innerHTML = `<div style="color:var(--danger);">${err.message}</div>`;
+    showToast('error', 'Award failed', err.message);
+  } finally {
+    btn.disabled = false;
+    btn.textContent = '🎁 Give bot for free';
   }
 }

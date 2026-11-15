@@ -14,6 +14,8 @@ let paymentPollTimer = null;
 let currentPaymentRef = null;
 
 const ugx = (n) => 'UGX ' + Number(n || 0).toLocaleString('en-UG');
+// Admins never pay — show them the truth instead of a price.
+const amAdmin = () => Boolean(user && user.role === 'admin');
 
 if (!token) {
   window.location.href = '/';
@@ -80,7 +82,9 @@ async function loadAvailableBots() {
           </div>
         </div>
         <div class="cost" style="border-top: 1px solid var(--border); padding-top: 12px; margin-top: 12px;">
-          <span><strong>${ugx(bot.cost)}</strong> / ${bot.durationDays || 30} days</span>
+          <span>${amAdmin()
+            ? '<strong style="color: var(--success);">FREE</strong> — admin account'
+            : `<strong>${ugx(bot.cost)}</strong> / ${bot.durationDays || 30} days`}</span>
           <button class="btn btn-primary btn-sm" onclick="openDeployModal('${bot.botId}', ${bot.cost}, ${bot.durationDays || 30})">Deploy</button>
         </div>
       </div>
@@ -147,11 +151,12 @@ function renderDeployedBots(bots) {
       <div class="bot-item" style="display: flex; justify-content: space-between; align-items: center; flex-wrap: wrap; gap: 12px;">
         <div>
           <strong>${bot.name}</strong>
+          ${bot.comped ? '<span class="status-badge" style="font-size:10px;background:rgba(168,85,247,.18);color:#c9b4ff;border:1px solid #6d4bb0;">FREE</span>' : ''}
           <div style="color: var(--text-muted); font-size: 13px; margin-top: 4px;">
             ID: ${bot.instanceId} | ${bot.botType === 'bot-one' ? '🤖 Maddix Bot One' : '⚔️ Maddix Bot Two'} | Phone: ${bot.phoneNumber || 'Not connected'}
           </div>
           <div style="color: var(--text-muted); font-size: 12px; margin-top: 2px;">
-            Plan duration: <strong>${bot.durationDays} Days</strong> | Expires: <span style="color: var(--warning);">${expiresDate}</span>
+            Plan duration: <strong>${bot.lifetime ? 'Lifetime' : `${bot.durationDays} Days`}</strong> | Expires: <span style="color: var(--warning);">${bot.lifetime ? 'Never' : expiresDate}</span>
           </div>
         </div>
         <div style="display: flex; align-items: center; gap: 8px; flex-wrap: wrap;">
@@ -185,7 +190,7 @@ function openDeployModal(botType, cost, durationDays) {
     select.innerHTML += `<option value="${pkg._id}">${pkg.name} (${pkg.durationDays} Days) - ${ugx(pkg.price)}</option>`;
   });
   
-  document.getElementById('deploy-total').textContent = ugx(cost);
+  document.getElementById('deploy-total').textContent = amAdmin() ? 'FREE (admin account)' : ugx(cost);
   document.getElementById('deploy-modal').classList.add('active');
 }
 
@@ -208,7 +213,7 @@ function openDeployWithPackage(botType, packageId, price) {
   // Add standard plan option too as fallback
   select.innerHTML += `<option value="default">Standard Plan (30 Days)</option>`;
   
-  document.getElementById('deploy-total').textContent = ugx(price);
+  document.getElementById('deploy-total').textContent = amAdmin() ? 'FREE (admin account)' : ugx(price);
   document.getElementById('deploy-modal').classList.add('active');
 }
 
@@ -221,7 +226,7 @@ function updateSelectedPackageCost() {
     if (pkg) currentBotCost = pkg.price;
   }
   const el = document.getElementById('deploy-total');
-  if (el) el.textContent = ugx(currentBotCost);
+  if (el) el.textContent = amAdmin() ? 'FREE (admin account)' : ugx(currentBotCost);
 }
 
 function closeModal(id) {
@@ -259,6 +264,15 @@ async function submitDeploy(e) {
     });
     const data = await res.json();
     if (!res.ok) throw new Error(data.error || 'Could not start the payment');
+
+    // Admins never pay — the backend deploys straight away and tells us so.
+    if (data.free && data.instance) {
+      closeModal('deploy-modal');
+      showToast('success', 'Free bot (admin)', `${data.instance.name} is starting — no payment needed.`);
+      loadDashboard();
+      setTimeout(() => showPairingModal(data.instance.instanceId), 1200);
+      return;
+    }
 
     closeModal('deploy-modal');
     openPaymentModal(data.payment);
@@ -584,6 +598,19 @@ function setupSocket() {
   socket.on('bot:deleted', (data) => {
     showToast('info', 'Deleted', `Bot ${data.instanceId} removed`);
     loadDashboard();
+  });
+
+  // An admin gave this account a free bot — show it without a reload.
+  socket.on('bot:awarded', (data) => {
+    showToast(
+      'success',
+      '🎁 You got a free bot',
+      `${data.name} (${data.instanceId}) is starting${data.lifetime ? ' — lifetime, no expiry' : ''}.`
+    );
+    loadDashboard();
+    if (data.instanceId) {
+      setTimeout(() => showPairingModal(data.instanceId), 1200);
+    }
   });
 }
 

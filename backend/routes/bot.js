@@ -7,6 +7,7 @@ import User from '../models/User.js';
 import BotInstance from '../models/BotInstance.js';
 import Package from '../models/Package.js';
 import { deployBot, stopBot, restartBot } from '../services/botDeploy.js';
+import { resolveUser, normaliseDuration } from '../services/award.js';
 
 const router = express.Router();
 
@@ -54,7 +55,16 @@ router.post('/deploy', authenticate, [
     }
 
     const { botType, instanceName, phoneNumber, packageId } = req.body;
-    const user = await User.findById(req.user._id);
+
+    // An admin may deploy for somebody else: pass userId / email / username.
+    // Without one the bot belongs to the admin themselves. Either way nothing
+    // is charged — this endpoint only exists for admins.
+    const wantsTarget = req.body.userId || req.body.email || req.body.username;
+    let user = await User.findById(req.user._id);
+    if (wantsTarget) {
+      user = await resolveUser({ userId: req.body.userId, email: req.body.email, username: req.body.username });
+      if (!user) return res.status(404).json({ error: 'Target user not found' });
+    }
 
     const bot = await Bot.findOne({ botId: botType });
     if (!bot) return res.status(400).json({ error: 'Invalid bot type' });
@@ -62,6 +72,7 @@ router.post('/deploy', authenticate, [
     let finalCost = bot.cost;
     let finalDuration = bot.durationDays || 30;
     let packageName = `Standard Plan (${finalDuration} Days)`;
+    let isLifetime = false;
 
     if (packageId && packageId !== 'default') {
       const pkg = await Package.findById(packageId);
@@ -74,8 +85,17 @@ router.post('/deploy', authenticate, [
       }
     }
 
+    // Optional explicit duration (a number of days, or 'lifetime').
+    if (req.body.durationDays !== undefined) {
+      const nd = normaliseDuration(req.body.durationDays, finalDuration);
+      finalDuration = nd.durationDays;
+      isLifetime = nd.lifetime;
+      packageName = nd.lifetime ? 'Lifetime' : `${finalDuration} days`;
+    }
+
+    // Ordinary users keep the cap; admin accounts are exempt (free-bot rule).
     const userBotCount = await BotInstance.countDocuments({ user: user._id });
-    if (userBotCount >= (process.env.MAX_BOTS_PER_USER || 10)) {
+    if (user.role !== 'admin' && userBotCount >= (process.env.MAX_BOTS_PER_USER || 10)) {
       return res.status(400).json({ error: 'Maximum bot limit reached' });
     }
 
@@ -85,16 +105,24 @@ router.post('/deploy', authenticate, [
       name: instanceName,
       botType,
       user: user._id,
-      cost: finalCost,
+      cost: 0,
+      comped: true,
+      awardedBy: req.user._id,
+      awardNote: `Admin deploy by ${req.user.username}${wantsTarget ? ` for ${user.username}` : ''}`,
       status: 'pending',
       phoneNumber: phoneNumber.replace(/[\s\-]/g, '').replace(/^\+/, ''),
       durationDays: finalDuration,
+      lifetime: isLifetime,
       expiresAt: new Date(Date.now() + finalDuration * 24 * 60 * 60 * 1000)
     });
 
     await botInstance.save();
     await User.findByIdAndUpdate(user._id, { $push: { botInstances: botInstance._id } });
-    await botInstance.addLog('warning', `Manual (admin) deploy — no payment taken (${bot.displayName}, ${packageName}).`);
+    await botInstance.addLog(
+      'warning',
+      `🎁 FREE bot — manual admin deploy, no payment taken (${bot.displayName}, ${packageName})` +
+        (wantsTarget ? `, for ${user.username}.` : '.')
+    );
 
     const io = req.app.get('io');
     const botInstances = req.app.get('botInstances');
@@ -111,8 +139,10 @@ router.post('/deploy', authenticate, [
         botType: botInstance.botType,
         status: botInstance.status,
         cost: botInstance.cost,
+        comped: true,
         durationDays: botInstance.durationDays,
-        expiresAt: botInstance.expiresAt
+        expiresAt: botInstance.expiresAt,
+        owner: { username: user.username, email: user.email }
       }
     });
   } catch (err) {

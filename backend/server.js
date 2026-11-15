@@ -33,6 +33,19 @@ const __dirname = path.dirname(__filename);
 dotenv.config({ path: path.resolve(__dirname, '..', '.env') });
 dotenv.config();
 
+// ---------------------------------------------------------------------------
+// Last line of defence. This process is the parent of EVERY running bot, so an
+// unhandled error here does not just crash a page — it takes every customer's
+// bot down with it (pm2 then restarts, bots reconnect, customers see churn).
+// Log loudly and keep serving instead of dying.
+// ---------------------------------------------------------------------------
+process.on('unhandledRejection', (reason) => {
+  console.error('[UNHANDLED REJECTION]', reason && reason.stack ? reason.stack : reason);
+});
+process.on('uncaughtException', (err) => {
+  console.error('[UNCAUGHT EXCEPTION]', err && err.stack ? err.stack : err);
+});
+
 // CLIENT_URL may hold several origins (comma separated): the raw IP, the https
 // domain behind Cloudflare, a staging host, …
 const ALLOWED_ORIGINS = (process.env.CLIENT_URL || '')

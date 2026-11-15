@@ -178,6 +178,29 @@ async function startBotProcess(botInstance, instanceDir, botInstances, io) {
     stdio: ['pipe', 'pipe', 'pipe']
   });
 
+  // ---------------------------------------------------------------------
+  // CRITICAL: spawn() reports failures (missing cwd, node not on PATH, EACCES)
+  // through the 'error' event, NOT a throw. An EventEmitter 'error' with no
+  // listener becomes an uncaught exception — which killed the WHOLE portal:
+  // every bot, every panel session, mid-deploy. One failed deploy must never
+  // take the panel down, so it is handled here.
+  // ---------------------------------------------------------------------
+  let spawnFailed = false;
+  botProcess.on('error', async (err) => {
+    spawnFailed = true;
+    console.error(`[DEPLOY] could not start ${botInstance.instanceId}:`, err.message);
+    botInstances.delete(botInstance.instanceId);
+    await botInstance.addLog('error', `Could not start the bot process: ${err.message}`).catch(() => {});
+    await botInstance.markDisconnected().catch(() => {});
+    if (io) {
+      io.to(`user:${botInstance.user}`).emit('bot:status', {
+        instanceId: botInstance.instanceId,
+        status: 'error',
+        message: `Could not start the bot: ${err.message}`
+      });
+    }
+  });
+
   const instanceData = {
     process: botProcess,
     instanceId: botInstance.instanceId,
@@ -187,8 +210,10 @@ async function startBotProcess(botInstance, instanceDir, botInstances, io) {
   };
 
   botInstances.set(botInstance.instanceId, instanceData);
-  botInstance.processId = botProcess.pid;
-  await botInstance.save();
+  if (botProcess.pid && !spawnFailed) {
+    botInstance.processId = botProcess.pid;
+    await botInstance.save().catch(() => {});
+  }
 
   botProcess.stdout.on('data', async (data) => {
     const output = data.toString();
@@ -202,6 +227,12 @@ async function startBotProcess(botInstance, instanceDir, botInstances, io) {
 
   botProcess.on('exit', async (code) => {
     console.log(`Bot ${botInstance.instanceId} exited with code ${code}`);
+    // A spawn that failed never produced a usable process — restarting it would
+    // just spin (and crash the panel again on older code).
+    if (spawnFailed) {
+      botInstances.delete(botInstance.instanceId);
+      return;
+    }
     const instance = botInstances.get(botInstance.instanceId);
     if (!instance) return;
 
@@ -219,7 +250,9 @@ async function startBotProcess(botInstance, instanceDir, botInstances, io) {
       // Exponential-ish backoff: 5s, 10s, 20s, capped at 60s
       const delayMs = Math.min(60000, 5000 * Math.pow(2, instance.restartCount - 1));
       setTimeout(() => {
-        startBotProcess(botInstance, instanceDir, botInstances, io).catch(console.error);
+        startBotProcess(botInstance, instanceDir, botInstances, io).catch((err) => {
+          console.error(`[DEPLOY] restart of ${botInstance.instanceId} failed:`, err.message);
+        });
       }, delayMs);
     } else {
       await botInstance.addLog('error',
