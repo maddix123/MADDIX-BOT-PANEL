@@ -33,6 +33,29 @@ try {
 const DATA_DIR = path.join(__dirname, '..', 'data');
 const STATE_FILE = path.join(DATA_DIR, 'autopost.json');
 const MEDIA_DIR = path.join(DATA_DIR, 'autopost-media');
+const SETTINGS_FILE = path.join(DATA_DIR, 'autopost-settings.json');
+const DEFAULT_SETTINGS = { statusAudience: 'contacts' };
+
+let apSettings = { ...DEFAULT_SETTINGS };
+
+function loadSettings() {
+  try {
+    if (fs.existsSync(SETTINGS_FILE)) {
+      apSettings = { ...DEFAULT_SETTINGS, ...JSON.parse(fs.readFileSync(SETTINGS_FILE, 'utf8')) };
+    }
+  } catch (e) {
+    apSettings = { ...DEFAULT_SETTINGS };
+  }
+}
+
+function saveSettings() {
+  try {
+    ensureDirs();
+    fs.writeFileSync(SETTINGS_FILE, JSON.stringify(apSettings, null, 2));
+  } catch (e) {
+    console.error('[autopost] could not save settings:', e.message);
+  }
+}
 
 const TZ_OFFSET_MIN = 180; // Africa/Kampala = UTC+3, no DST
 const SESSION_TTL_MS = 15 * 60 * 1000; // an abandoned setup expires after 15 min
@@ -461,9 +484,11 @@ function watchAcks(sock) {
 }
 
 /** Send, then wait for WhatsApp's own verdict on the message. */
-async function sendVerified(sock, jid, payload, waitMs = 15000) {
+async function sendVerified(sock, jid, payload, opts = {}, waitMs = 15000) {
   watchAcks(sock);
-  const sent = await sock.sendMessage(jid, payload);
+  const extra = typeof opts === 'number' ? undefined : opts;
+  if (typeof opts === 'number') waitMs = opts;
+  const sent = await sock.sendMessage(jid, payload, extra);
   const id = sent?.key?.id;
   if (!id) return 'sent';
   const res = await new Promise((resolve) => {
@@ -522,16 +547,79 @@ function payloadFor(content) {
   }
 }
 
-function statusJidList(sock) {
+let participantCache = { at: 0, list: [] };
+
+/** Everyone the bot shares a group with — a real audience, unlike store.contacts. */
+async function groupParticipants(sock) {
+  if (Date.now() - participantCache.at < 5 * 60000 && participantCache.list.length) {
+    return participantCache.list;
+  }
+  const set = new Set();
+  let lids = 0;
+  try {
+    const all = await sock.groupFetchAllParticipating();
+    for (const g of Object.values(all || {})) {
+      for (const p of g.participants || []) {
+        const raw = p.id || p.jid || p.phoneNumber || '';
+        if (typeof raw === 'string' && raw.endsWith('@s.whatsapp.net')) {
+          set.add(raw);
+          continue;
+        }
+        // newer groups address members by LID; map it back to the phone number
+        if (p.phoneNumber && String(p.phoneNumber).endsWith('@s.whatsapp.net')) {
+          set.add(String(p.phoneNumber));
+          continue;
+        }
+        if (typeof raw === 'string' && raw.endsWith('@lid')) {
+          lids++;
+          try {
+            const pn = await sock.signalRepository?.lidMapping?.getPNForLID?.(raw);
+            if (pn && String(pn).endsWith('@s.whatsapp.net')) set.add(String(pn));
+          } catch (e) {}
+        }
+      }
+    }
+    console.log(`[autopost] group participants: ${set.size} phone numbers, ${lids} lid-only`);
+    participantCache = { at: Date.now(), list: [...set] };
+  } catch (err) {
+    console.error('[autopost] could not read group participants:', err.message);
+  }
+  return participantCache.list;
+}
+
+async function statusJidList(sock) {
+  const seen = new Set(statusJidListSync(sock));
+  const mode = apSettings.statusAudience || 'contacts';
+  if (mode === 'groups' || mode === 'all') {
+    for (const id of await groupParticipants(sock)) seen.add(id);
+  }
+  return [...seen].slice(0, 1000);
+}
+
+function statusJidListSync(sock) {
+  // A status only reaches the JIDs listed here. LID addresses are not valid
+  // status recipients, so only phone-number JIDs are kept.
   const out = new Set();
-  const stores = [sock?.store?.contacts, global.store?.contacts].filter(Boolean);
-  for (const contacts of stores) {
-    for (const id of Object.keys(contacts)) {
-      if (id.endsWith('@s.whatsapp.net') || id.endsWith('@lid')) out.add(id);
+  const add = (id) => {
+    const jid = typeof id === 'string' ? id.trim() : '';
+    if (jid.endsWith('@s.whatsapp.net')) out.add(jid);
+  };
+
+  for (const st of [sock?.store, global.store].filter(Boolean)) {
+    for (const id of Object.keys(st.contacts || {})) add(id);
+    for (const id of Object.keys(st.chats || {})) add(id);
+    for (const meta of Object.values(st.groupMetadata || {})) {
+      for (const p of meta?.participants || []) add(p.id || p.jid);
     }
   }
+
   const owner = String(settings.ownerNumber || '').replace(/\D/g, '');
-  if (owner) out.add(`${owner}@s.whatsapp.net`);
+  if (owner) add(`${owner}@s.whatsapp.net`);
+
+  // never post a status to nobody
+  const me = sock?.user?.id;
+  if (me && String(me).includes('@s.whatsapp.net')) add(me);
+
   return [...out];
 }
 
@@ -569,12 +657,25 @@ async function postOnce(sock, job) {
           continue;
         }
         const payload = content.kind === 'text' ? { text: content.text } : payloadFor(content);
-        await sock.sendMessage('status@broadcast', payload, {
-          statusJidList: statusJidList(sock),
-          backgroundColor: '#000000',
-          font: 1
-        });
-        results.push('status: ok');
+        const audience = await statusJidList(sock);
+        const out = await sendVerified(
+          sock,
+          'status@broadcast',
+          payload,
+          { statusJidList: audience, backgroundColor: '#000000', font: 1 },
+          8000
+        );
+        job.lastVerdict = out.text;
+        job.lastMsgId = out.msgId;
+        job.lastChannelJid = null;
+        console.log(`[autopost] status audience: ${audience.length} contact(s)`);
+        if (out.text === 'REJECTED') {
+          const why = rejectReason(out.detail);
+          console.error(`[autopost] status rejected: ${why} raw=${JSON.stringify(out.detail)}`);
+          results.push(`status: NOT DELIVERED — WhatsApp said: ${why}`);
+        } else {
+          results.push(`status: ${out.text} · audience ${audience.length} contact(s)`);
+        }
       } else if (kind === 'channel') {
         const channelJid = target.jid || (await resolveChannelJid(sock, settings.channelLink, () => {}));
         if (!channelJid) {
@@ -656,6 +757,7 @@ function startScheduler(getSock) {
   // Resume whatever was scheduled before a restart — but never clobber jobs
   // that were created in this process already.
   if (!state.jobs.length) load();
+  loadSettings();
 
   // Log the channel roles once per boot so "it says sent but nothing appeared"
   // can be answered straight from pm2 logs.
@@ -663,6 +765,7 @@ function startScheduler(getSock) {
     try {
       const sock = getSock();
       if (!sock) return;
+      console.log(`[autopost] status audience would be ${(await statusJidList(sock)).length} contact(s)`);
       const list = await listChannels(sock);
       if (!list.length) return console.log('[autopost] no channels seen by this account yet');
       for (const c of list) {
@@ -801,6 +904,36 @@ async function step(sock, message, ctx) {
   }
 
   // ------------------------------------------- list / stop (any time)
+  if (/^\.autopost\s+audience(\s+(contacts|groups|all))?$/i.test(text)) {
+    const m = text.match(/^\.autopost\s+audience(?:\s+(contacts|groups|all))?$/i);
+    if (m[1]) {
+      apSettings.statusAudience = m[1].toLowerCase();
+      saveSettings();
+    }
+    const contacts = statusJidListSync(sock).length;
+    const groups = (await groupParticipants(sock)).length;
+    const mode = apSettings.statusAudience;
+    await say(
+      sock,
+      ctx.chatId,
+      [
+        '👥 *STATUS AUDIENCE*',
+        '',
+        `Mode: *${mode}*`,
+        `• contacts — my address book only (${contacts} number${contacts === 1 ? '' : 's'})`,
+        `• groups — address book + everyone in my groups (${groups} numbers)`,
+        `• all — same as groups, capped at 1000`,
+        '',
+        `A status now: *${(await statusJidList(sock)).length} recipient(s)*`,
+        '',
+        'Change it with *.autopost audience contacts*, *.autopost audience groups* or *.autopost audience all*.',
+        'Wider audiences reach more people but are easier to read as spam — groups is plenty for a normal status.'
+      ].join('\n'),
+      quoted
+    );
+    return true;
+  }
+
   if (/^\.autopost\s+undo$/i.test(text)) {
     const job = [...state.jobs].reverse().find((j) => j.lastMsgId && j.lastChannelJid);
     if (!job) {
@@ -1117,7 +1250,7 @@ async function step(sock, message, ctx) {
  */
 async function handle(sock, message, ctx) {
   const text = (ctx.rawText || '').trim();
-  const looksLikeAutopost = /^\.autopost(\s+(list|jobs|stop|off|cancel|channels?|newsletters?|selftest|self-test|test-channel|undo))?\s*$/i.test(text);
+  const looksLikeAutopost = /^\.autopost(\s+(list|jobs|stop|off|cancel|channels?|newsletters?|selftest|self-test|test-channel|undo|audience(?:\s+(?:contacts|groups|all))?))?\s*$/i.test(text);
   const isEnd = /^\.end\s*autopost$/i.test(text);
   const inSession = isActive(ctx.chatId, ctx.senderId);
 
