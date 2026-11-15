@@ -14,6 +14,10 @@ const botInstanceSchema = new mongoose.Schema({
   awardedBy: { type: mongoose.Schema.Types.ObjectId, ref: 'User', default: null },
   awardNote: { type: String, default: '' },
   lifetime: { type: Boolean, default: false },
+  // Where this bot's time came from: 'payment' (first bot of a MoMo payment),
+  // 'balance' (deployed later out of the day bank), 'admin' (gift / comp).
+  // Deleting a bot refunds what is left only for the first two.
+  paidFrom: { type: String, enum: ['payment', 'balance', 'admin', null], default: null },
   processId: { type: Number },
   logs: [{ level: String, message: String, timestamp: { type: Date, default: Date.now } }],
   maxRestarts: { type: Number, default: 5 },

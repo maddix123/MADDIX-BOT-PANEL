@@ -9,6 +9,9 @@ const userSchema = new mongoose.Schema({
   referralCode: { type: String, unique: true },
   referredBy: { type: mongoose.Schema.Types.ObjectId, ref: 'User', default: null },
   isActive: { type: Boolean, default: true },
+  // Days of paid bot time the account can still deploy (paid once, split over
+  // any number of bots, and never lost when a bot is deleted). See services/daybank.js
+  dayBalance: { type: Number, default: 0 },
   botInstances: [{ type: mongoose.Schema.Types.ObjectId, ref: 'BotInstance' }]
 }, { timestamps: true });
 

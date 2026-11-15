@@ -12,10 +12,16 @@ let allPackages = [];
 let allPayments = [];
 let paymentPollTimer = null;
 let currentPaymentRef = null;
+let dayBalance = 0;
+let currentBotTypeForDays = null;
 
 const ugx = (n) => 'UGX ' + Number(n || 0).toLocaleString('en-UG');
 // Admins never pay — show them the truth instead of a price.
 const amAdmin = () => Boolean(user && user.role === 'admin');
+const fmtDays = (d) => {
+  const n = Math.round(Number(d || 0) * 100) / 100;
+  return Number.isInteger(n) ? String(n) : n.toFixed(2).replace(/0+$/, '').replace(/\.$/, '');
+};
 
 if (!token) {
   window.location.href = '/';
@@ -40,6 +46,9 @@ async function loadDashboard() {
     document.getElementById('spent-stat').textContent = Number(data.stats.totalSpent || 0).toLocaleString('en-UG');
     document.getElementById('total-bots').textContent = data.stats.totalBots;
     document.getElementById('active-bots').textContent = data.stats.activeBots;
+    dayBalance = Number(data.stats.dayBalance || 0);
+    const bankEl = document.getElementById('day-balance');
+    if (bankEl) bankEl.textContent = fmtDays(dayBalance);
     document.getElementById('referral-code').textContent = user.referralCode;
 
     renderDeployedBots(user.botInstances);
@@ -85,7 +94,10 @@ async function loadAvailableBots() {
           <span>${amAdmin()
             ? '<strong style="color: var(--success);">FREE</strong> — admin account'
             : `<strong>${ugx(bot.cost)}</strong> / ${bot.durationDays || 30} days`}</span>
-          <button class="btn btn-primary btn-sm" onclick="openDeployModal('${bot.botId}', ${bot.cost}, ${bot.durationDays || 30})">Deploy</button>
+          <div style="display:flex;gap:8px;flex-wrap:wrap;">
+            <button class="btn btn-primary btn-sm" onclick="openDeployModal('${bot.botId}', ${bot.cost}, ${bot.durationDays || 30})">Deploy</button>
+            ${dayBalance >= 0.5 ? `<button class="btn btn-secondary btn-sm" onclick="openDaysModal('${bot.botId}')">Use my ${fmtDays(dayBalance)} days</button>` : ''}
+          </div>
         </div>
       </div>
     `).join('');
@@ -156,7 +168,7 @@ function renderDeployedBots(bots) {
             ID: ${bot.instanceId} | ${bot.botType === 'bot-one' ? '🤖 Maddix Bot One' : '⚔️ Maddix Bot Two'} | Phone: ${bot.phoneNumber || 'Not connected'}
           </div>
           <div style="color: var(--text-muted); font-size: 12px; margin-top: 2px;">
-            Plan duration: <strong>${bot.lifetime ? 'Lifetime' : `${bot.durationDays} Days`}</strong> | Expires: <span style="color: var(--warning);">${bot.lifetime ? 'Never' : expiresDate}</span>
+            Plan duration: <strong>${bot.lifetime ? 'Lifetime' : `${fmtDays(bot.durationDays)} Days`}</strong> | Expires: <span style="color: var(--warning);">${bot.lifetime ? 'Never' : expiresDate}</span>${bot.lifetime ? '' : ` · <span style="color: var(--success);">${fmtDays(bot.daysLeft)} days left</span>`}
           </div>
         </div>
         <div style="display: flex; align-items: center; gap: 8px; flex-wrap: wrap;">
@@ -259,7 +271,12 @@ async function submitDeploy(e) {
         instanceName: name,
         phoneNumber: phone,
         payerPhone,
-        packageId
+        packageId,
+        days: (() => {
+          const el = document.getElementById('deploy-days');
+          const v = el && el.value ? Number(el.value) : NaN;
+          return Number.isFinite(v) && v > 0 ? v : undefined;
+        })()
       })
     });
     const data = await res.json();
@@ -518,7 +535,7 @@ async function stopBot(instanceId) {
 }
 
 async function deleteBot(instanceId) {
-  if (!confirm('⚠️ PERMANENTLY DELETE this bot?\n\nThis will:\n- Kill the process\n- Delete session files\n- Remove from your account\n\nThis cannot be undone!')) return;
+  if (!confirm('⚠️ DELETE this bot?\n\nThis will:\n- Kill the process\n- Delete its WhatsApp session\n- Remove it from your account\n\nGood news: the days it has left go BACK to your bank, so you can deploy another bot with them.\n\nContinue?')) return;
   try {
     const res = await fetch(`${API_URL}/bot/${instanceId}`, {
       method: 'DELETE',
@@ -526,7 +543,13 @@ async function deleteBot(instanceId) {
     });
     const data = await res.json();
     if (!res.ok) throw new Error(data.error || 'Delete failed');
-    showToast('success', 'Deleted', 'Bot permanently deleted');
+    showToast(
+      'success',
+      'Deleted',
+      data.daysRefunded > 0
+        ? `${fmtDays(data.daysRefunded)} days went back to your bank (${fmtDays(data.dayBalance)} available)`
+        : 'Bot permanently deleted'
+    );
     loadDashboard();
   } catch (err) {
     showToast('error', 'Delete Failed', err.message);
@@ -632,4 +655,57 @@ function logout() {
   localStorage.removeItem('maddix_token');
   localStorage.removeItem('maddix_user');
   window.location.href = '/';
+}
+
+// ==================== DEPLOY USING PAID DAYS (DAY BANK) ====================
+// Paying once buys DAYS, not a bot. This flow lets one payment become several
+// bots (2 x 15, 4 x 7.5, ...) and re-uses the time of a deleted bot.
+function openDaysModal(botType) {
+  currentBotTypeForDays = botType;
+  const balEl = document.getElementById('days-modal-balance');
+  if (balEl) balEl.textContent = fmtDays(dayBalance);
+  const amt = document.getElementById('days-amount');
+  if (amt) {
+    amt.max = String(dayBalance || 0);
+    amt.value = fmtDays(dayBalance);
+  }
+  document.getElementById('days-form').reset();
+  if (amt) amt.value = fmtDays(dayBalance);
+  document.getElementById('days-modal').classList.add('active');
+}
+
+async function submitDaysDeploy(e) {
+  e.preventDefault();
+  const name = document.getElementById('days-name').value.trim();
+  const phone = document.getElementById('days-phone').value.trim().replace(/[\s\-]/g, '').replace(/^\+/, '');
+  const days = Number(document.getElementById('days-amount').value);
+
+  try {
+    const res = await fetch(`${API_URL}/bot/from-days`, {
+      method: 'POST',
+      headers: {
+        'Content-Type': 'application/json',
+        'Authorization': `Bearer ${token}`
+      },
+      body: JSON.stringify({
+        botType: currentBotTypeForDays,
+        instanceName: name,
+        phoneNumber: phone,
+        days
+      })
+    });
+    const data = await res.json();
+    if (!res.ok) throw new Error(data.error || 'Deploy failed');
+
+    closeModal('days-modal');
+    showToast(
+      'success',
+      'Deployed',
+      `${data.instance.name} is starting with ${fmtDays(data.daysUsed)} days — ${fmtDays(data.daysLeft)} days left in your bank`
+    );
+    loadDashboard();
+    setTimeout(() => showPairingModal(data.instance.instanceId), 1200);
+  } catch (err) {
+    showToast('error', 'Deploy failed', err.message);
+  }
 }

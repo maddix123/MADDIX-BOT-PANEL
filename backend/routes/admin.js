@@ -10,6 +10,7 @@ import { publishBranding } from '../services/brandingBus.js';
 import { normaliseCookies, hasLoginCookies, countCookies } from '../services/cookies.js';
 import { stopBot, restartBot } from '../services/botDeploy.js';
 import { awardBot, resolveUser } from '../services/award.js';
+import { refundBot, balanceOf, formatDays } from '../services/daybank.js';
 import Payment from '../models/Payment.js';
 import fs from 'fs';
 import path from 'path';
@@ -433,14 +434,28 @@ router.delete('/bot/:instanceId', authenticate, requireAdmin, async (req, res) =
       if (fs.existsSync(base)) fs.rmSync(base, { recursive: true, force: true });
     } catch (e) {}
 
+    // Deleting even from the admin panel gives the customer their unused time
+    // back — paid days belong to the account, not to the instance.
+    const refund = await refundBot(bot, 'refund', `Bot ${bot.instanceId} deleted by admin`).catch(() => ({ days: 0, balance: 0 }));
+
     await User.findByIdAndUpdate(bot.user, { $pull: { botInstances: bot._id } });
     await BotInstance.deleteOne({ _id: bot._id });
 
     if (io) {
-      io.to(`user:${bot.user}`).emit('bot:deleted', { instanceId: bot.instanceId });
+      io.to(`user:${bot.user}`).emit('bot:deleted', {
+        instanceId: bot.instanceId,
+        daysRefunded: refund.days,
+        dayBalance: refund.balance
+      });
     }
 
-    res.json({ message: 'Bot instance permanently deleted' });
+    res.json({
+      message: refund.days > 0
+        ? `Bot instance deleted — ${formatDays(refund.days)} days returned to the owner's account`
+        : 'Bot instance permanently deleted',
+      daysRefunded: refund.days,
+      dayBalance: refund.balance
+    });
   } catch (err) {
     res.status(500).json({ error: 'Failed to delete bot' });
   }

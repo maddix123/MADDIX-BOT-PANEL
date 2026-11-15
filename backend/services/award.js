@@ -116,6 +116,7 @@ export async function awardBot({
     user: target._id,
     cost: 0,
     comped: true,
+    paidFrom: 'admin',
     awardedBy: actor?._id || null,
     awardNote: note || (actor ? `Free bot awarded by ${actor.username}` : 'Free bot'),
     status: 'pending',

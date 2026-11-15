@@ -162,6 +162,14 @@ router.post(
         packageId: plan.packageId,
         planName: plan.planName,
         durationDays: plan.durationDays,
+        // Optional: how much of the paid time goes to the FIRST bot. Everything
+        // left over is banked so the customer can deploy more bots with it
+        // (pay for 30 days, run 2 x 15 or 4 x 7.5).
+        deployDays: (() => {
+          const want = Number(req.body.days);
+          if (!Number.isFinite(want) || want <= 0) return null;
+          return Math.min(want, plan.durationDays);
+        })(),
         amount,
         currency: cur(),
         network,

@@ -24,7 +24,12 @@ const paymentSchema = new mongoose.Schema(
     payerMsisdn: { type: String, required: true }, // mobile money number that is charged
     packageId: { type: mongoose.Schema.Types.ObjectId, ref: 'Package', default: null },
     planName: { type: String, required: true },
-    durationDays: { type: Number, required: true },
+    durationDays: { type: Number, required: true }, // days bought
+    // How many of those days go to the FIRST bot; the rest stays in the day bank
+    // so the customer can deploy more bots with it (or deploy again after
+    // deleting one). Empty = all of them.
+    deployDays: { type: Number, default: null },
+    credited: { type: Boolean, default: false },
 
     // money
     amount: { type: Number, required: true }, // in minor-free UGX units
