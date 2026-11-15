@@ -785,7 +785,7 @@ async function loadAwardOptions() {
     if (!res.ok) throw new Error('Failed to load users');
     awardOptions = await res.json();
 
-    const me = MY_USER && MY_USER._id;
+    const me = MY_USER && (MY_USER._id || MY_USER.id);
     const users = awardOptions.users || [];
     sel.innerHTML = '';
 
