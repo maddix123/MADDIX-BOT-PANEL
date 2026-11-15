@@ -244,11 +244,12 @@ async function listGroups(sock) {
  * appeared" trap — so the role is checked before every channel post.
  */
 async function channelMeta(sock, jid) {
-  const out = { jid, name: jid, role: null, canPost: false };
+  const out = { jid, name: jid, role: null, state: null, canPost: false };
   if (typeof sock.newsletterMetadata !== 'function') return out;
   try {
     const md = await sock.newsletterMetadata('jid', jid);
     if (md) {
+      if (md.state) out.state = String(md.state);
       // rc14 nests the channel's own fields under thread_metadata and proto
       // strings come back as { text } / { id }
       const raw = md.name || md.thread_metadata?.name || md.threadMetadata?.name;
@@ -450,8 +451,8 @@ function watchAcks(sock) {
         const waiter = ackWaiters.get(id);
         if (!waiter) continue;
         const st = Number(u.update?.status);
-        if (st === 0) waiter('rejected');
-        else if (st >= 2) waiter('confirmed');
+        if (st === 0) waiter({ verdict: 'rejected', detail: u.update });
+        else if (st >= 2) waiter({ verdict: 'confirmed', detail: u.update });
       }
     });
   } catch (err) {
@@ -465,10 +466,10 @@ async function sendVerified(sock, jid, payload, waitMs = 15000) {
   const sent = await sock.sendMessage(jid, payload);
   const id = sent?.key?.id;
   if (!id) return 'sent';
-  const verdict = await new Promise((resolve) => {
+  const res = await new Promise((resolve) => {
     const timer = setTimeout(() => {
       ackWaiters.delete(id);
-      resolve('noack');
+      resolve({ verdict: 'noack' });
     }, waitMs);
     ackWaiters.set(id, (v) => {
       clearTimeout(timer);
@@ -476,9 +477,24 @@ async function sendVerified(sock, jid, payload, waitMs = 15000) {
       resolve(v);
     });
   });
-  if (verdict === 'confirmed') return 'ok';
-  if (verdict === 'rejected') return 'REJECTED';
-  return 'sent (WhatsApp gave no confirmation)';
+
+  let text;
+  if (res.verdict === 'confirmed') text = 'ok';
+  else if (res.verdict === 'rejected') text = 'REJECTED';
+  else text = 'posted (WhatsApp raised no error)';
+
+  return { text, key: sent.key, detail: res.detail || null, msgId: id };
+}
+
+/** Turn whatever WhatsApp sent back into something readable. */
+function rejectReason(detail) {
+  if (!detail) return 'no reason given';
+  const bits = [];
+  if (detail.messageStubType) bits.push(String(detail.messageStubType));
+  if (Array.isArray(detail.messageStubParameters)) bits.push(detail.messageStubParameters.join(' '));
+  if (detail.status !== undefined) bits.push(`status=${detail.status}`);
+  const txt = bits.join(' · ').replace(/\s+/g, ' ').trim();
+  return txt ? txt.slice(0, 200) : JSON.stringify(detail).slice(0, 200);
 }
 
 // -------------------------------------------------------------------- posting
@@ -575,15 +591,23 @@ async function postOnce(sock, job) {
           );
           continue;
         }
-        const verdict =
+        const out =
           content.kind === 'text'
             ? await sendVerified(sock, channelJid, { text: content.text })
             : await sendVerified(sock, channelJid, payloadFor(content));
-        job.lastVerdict = verdict;
-        if (verdict === 'REJECTED') {
-          results.push(`channel ${meta.name}: NOT DELIVERED (WhatsApp rejected the post)`);
+        job.lastVerdict = out.text;
+        job.lastMsgId = out.msgId;
+        job.lastChannelJid = channelJid;
+        // diagnostic jobs can wipe their own post so a test leaves no trace
+        if (job.deleteAfterSend && out.text !== 'REJECTED') {
+          try { await sock.sendMessage(channelJid, { delete: out.key }); } catch (e) {}
+        }
+        if (out.text === 'REJECTED') {
+          const why = rejectReason(out.detail);
+          console.error(`[autopost] channel ${meta.name} rejected: ${why} raw=${JSON.stringify(out.detail)}`);
+          results.push(`channel ${meta.name}: NOT DELIVERED — WhatsApp said: ${why}`);
         } else {
-          results.push(`channel ${meta.name}: ${verdict}`);
+          results.push(`channel ${meta.name}: ${out.text}`);
         }
       }
     } catch (err) {
@@ -598,7 +622,7 @@ async function postOnce(sock, job) {
 
   // Tell the owner in the chat where they set it up — silence was the worst
   // part of "it says posted but nothing appeared".
-  const problems = results.filter((r) => /NOT SENT|NOT DELIVERED|failed|skipped|no confirmation/i.test(r));
+  const problems = results.filter((r) => /NOT SENT|NOT DELIVERED|failed|skipped/i.test(r));
   if (problems.length) {
     try {
       await sock.sendMessage(job.chatId, {
@@ -777,6 +801,52 @@ async function step(sock, message, ctx) {
   }
 
   // ------------------------------------------- list / stop (any time)
+  if (/^\.autopost\s+undo$/i.test(text)) {
+    const job = [...state.jobs].reverse().find((j) => j.lastMsgId && j.lastChannelJid);
+    if (!job) {
+      await say(sock, ctx.chatId, '🤷 I have no channel post from this bot that I can delete.', quoted);
+      return true;
+    }
+    try {
+      await sock.sendMessage(job.lastChannelJid, { delete: { remoteJid: job.lastChannelJid, id: job.lastMsgId, fromMe: true } });
+      await say(sock, ctx.chatId, `🗑️ Deleted the last channel post of job ${job.id}.`, quoted);
+    } catch (err) {
+      await say(sock, ctx.chatId, `❌ Could not delete it: ${err.message}`, quoted);
+    }
+    return true;
+  }
+
+  if (/^\.autopost\s+(selftest|self-test|test-channel)$/i.test(text)) {
+    const channels = await listChannels(sock);
+    const chan = channels.find((c) => c.canPost) || channels[0];
+    if (!chan) {
+      await say(sock, ctx.chatId, '📭 I could not find a channel to test. Open the channel once from this number and try again.', quoted);
+      return true;
+    }
+    await say(sock, ctx.chatId, `🧪 Posting a test message to *${chan.name}* — it deletes itself as soon as WhatsApp confirms.`, quoted);
+    const out = await sendVerified(sock, chan.jid, { text: 'Maddix autopost self-test — this message deletes itself.' });
+    if (out.text === 'ok') {
+      try {
+        await sock.sendMessage(chan.jid, { delete: out.key });
+        await say(sock, ctx.chatId, `✅ *${chan.name}* accepted the post and I removed it again.\nChannel role: ${chan.role || 'unknown'} · state: ${chan.state || 'unknown'}`, quoted);
+      } catch (err) {
+        await say(sock, ctx.chatId, `✅ *${chan.name}* accepted the post (delete failed: ${err.message} — remove it by hand).`, quoted);
+      }
+    } else if (out.text === 'REJECTED') {
+      const why = rejectReason(out.detail);
+      await say(
+        sock,
+        ctx.chatId,
+        `❌ WhatsApp rejected a post to *${chan.name}*.\n\n*Reason:* ${why}\nRole: ${chan.role || 'unknown'} · state: ${chan.state || 'unknown'}\n\`${chan.jid}\``,
+        quoted
+      );
+    } else {
+      await say(sock, ctx.chatId, `⚠️ *${chan.name}* took the post but never acknowledged it. Check the channel; if it is there I will remove it manually.`, quoted);
+    }
+    channelCache = { at: 0, list: [] };
+    return true;
+  }
+
   if (/^\.autopost\s+(channels?|newsletters?)$/i.test(text)) {
     const channels = await listChannels(sock);
     if (!channels.length) {
@@ -785,7 +855,8 @@ async function step(sock, message, ctx) {
     }
     const lines = channels.map(
       (c, i) =>
-        `${i + 1}. *${c.name}*\n    ${c.canPost ? `✅ can post (${c.role.toLowerCase()})` : `⚠️ cannot post (${c.role ? c.role.toLowerCase() : 'unknown role'})`} · \`${c.jid}\``
+        `${i + 1}. *${c.name}*\n    ${c.canPost ? `✅ can post (${c.role.toLowerCase()})` : `⚠️ cannot post (${c.role ? c.role.toLowerCase() : 'unknown role'})`}` +
+        `${c.state ? ` · channel state: ${c.state}` : ''} · \`${c.jid}\``
     );
     await say(
       sock,
@@ -808,7 +879,7 @@ async function step(sock, message, ctx) {
       (j, i) =>
         `${i + 1}. ${j.targets.map(targetLabel).join(' + ')}\n    next ${fmtDateTime(j.nextAt)} · ` +
         `${j.endless ? 'endless' : `${j.sent || 0}/${j.count} sent`} · ${j.content.kind} · job ${j.id}` +
-        (j.lastResult && /NOT SENT|NOT DELIVERED|failed|skipped|no confirmation/i.test(j.lastResult)
+        (j.lastResult && /NOT SENT|NOT DELIVERED|failed|skipped/i.test(j.lastResult)
           ? `\n    ⚠️ last run: ${j.lastResult}`
           : '')
     );
@@ -1038,7 +1109,7 @@ async function step(sock, message, ctx) {
  */
 async function handle(sock, message, ctx) {
   const text = (ctx.rawText || '').trim();
-  const looksLikeAutopost = /^\.autopost(\s+(list|jobs|stop|off|cancel|channels?|newsletters?))?\s*$/i.test(text);
+  const looksLikeAutopost = /^\.autopost(\s+(list|jobs|stop|off|cancel|channels?|newsletters?|selftest|self-test|test-channel|undo))?\s*$/i.test(text);
   const isEnd = /^\.end\s*autopost$/i.test(text);
   const inSession = isActive(ctx.chatId, ctx.senderId);
 
