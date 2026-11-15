@@ -211,6 +211,113 @@ function parseRepeat(text) {
   return null;
 }
 
+// --------------------------------------------------------- groups & channels
+const LIST_CACHE_MS = 60000;
+let groupCache = { at: 0, list: [] };
+let channelCache = { at: 0, list: [] };
+
+/** Every group this bot is in: [{ jid, name, size }] sorted by name. */
+async function listGroups(sock) {
+  if (Date.now() - groupCache.at < LIST_CACHE_MS && groupCache.list.length) return groupCache.list;
+  try {
+    const all = await sock.groupFetchAllParticipating();
+    const list = Object.values(all || {})
+      .map((g) => ({
+        kind: 'group',
+        jid: g.id,
+        name: (g.subject || g.id || '').trim(),
+        size: g.size || (g.participants || []).length || 0
+      }))
+      .sort((a, b) => a.name.localeCompare(b.name));
+    groupCache = { at: Date.now(), list };
+    return list;
+  } catch (err) {
+    console.error('[autopost] could not list groups:', err.message);
+    return groupCache.list || [];
+  }
+}
+
+/** Every channel we know about (branding channel + any channel we have seen). */
+async function listChannels(sock) {
+  if (Date.now() - channelCache.at < LIST_CACHE_MS && channelCache.list.length) return channelCache.list;
+
+  const found = new Map();
+  const add = (jid, name) => {
+    if (!jid || !String(jid).endsWith('@newsletter')) return;
+    const prev = found.get(jid);
+    found.set(jid, { kind: 'channel', jid, name: name || prev?.name || jid });
+  };
+
+  try {
+    const branded = await resolveChannelJid(sock, settings.channelLink, () => {});
+    if (branded) add(branded);
+  } catch (e) {}
+
+  const envJid = String(process.env.CHANNEL_JID || '').trim();
+  if (envJid) add(envJid);
+
+  for (const st of [sock.store, global.store].filter(Boolean)) {
+    for (const key of Object.keys(st.chats || {})) if (String(key).endsWith('@newsletter')) add(key);
+    for (const key of Object.keys(st.contacts || {})) if (String(key).endsWith('@newsletter')) add(key);
+  }
+
+  // ask WhatsApp for the real names
+  for (const ch of found.values()) {
+    if (ch.name !== ch.jid || typeof sock.newsletterMetadata !== 'function') continue;
+    try {
+      const md = await sock.newsletterMetadata('jid', ch.jid);
+      if (md?.name) ch.name = md.name;
+    } catch (e) {}
+  }
+
+  const list = [...found.values()].sort((a, b) => a.name.localeCompare(b.name));
+  channelCache = { at: Date.now(), list };
+  return list;
+}
+
+/** Split a long list into pages of 25 so a 200-group account still works. */
+const PAGE_SIZE = 25;
+
+function pageOf(list, page) {
+  const start = page * PAGE_SIZE;
+  return list.slice(start, start + PAGE_SIZE);
+}
+
+function listMenu(session) {
+  const { list, page } = session.data.pending;
+  const slice = pageOf(list, page);
+  const lines = [];
+  const totalPages = Math.max(1, Math.ceil(list.length / PAGE_SIZE));
+
+  slice.forEach((item, i) => {
+    const n = page * PAGE_SIZE + i + 1;
+    if (item.kind === 'group') {
+      lines.push(`${n}. *${item.name}*${item.size ? ` — ${item.size} members` : ''}`);
+    } else {
+      lines.push(`${n}. *${item.name}*`);
+    }
+  });
+
+  const hasGroups = list.some((x) => x.kind === 'group');
+  const hasChannels = list.some((x) => x.kind === 'channel');
+
+  const out = [
+    '📮 *Step 1b of 4* — where exactly?',
+    '',
+    hasGroups && hasChannels ? 'Groups and channels are numbered together:' : '',
+    lines.join('\n'),
+    '',
+    totalPages > 1 ? `_Page ${page + 1} of ${totalPages} — send *more* for the next page._` : '',
+    'Reply with the number(s): *1*, *3*, *1,4*, *2-5* or *all*.',
+    '',
+    '_Send_ *.end autopost* _to cancel._'
+  ]
+    .filter((l) => l !== '')
+    .join('\n');
+
+  return out;
+}
+
 // ------------------------------------------------------------------- messages
 async function say(sock, chatId, text, quoted) {
   try {
@@ -226,9 +333,9 @@ function menuWhere() {
     '',
     'Where should I post?',
     '',
-    '1️⃣ Group',
+    '1️⃣ Group — I will list every group I am in',
     '2️⃣ Status',
-    '3️⃣ Channel',
+    '3️⃣ Channel — I will list the channels I know',
     '',
     'Reply with *1*, *2*, *3* — or several: *1,2,3*',
     '',
@@ -340,20 +447,31 @@ async function postOnce(sock, job) {
   const content = job.content || {};
   const results = [];
 
-  for (const target of job.targets) {
+  // Targets are {kind, jid, name}. Jobs created before the picker existed only
+  // had the strings 'group' / 'status' / 'channel' — accept both.
+  const targets = (job.targets || []).map((t) =>
+    typeof t === 'string'
+      ? { kind: t, jid: t === 'group' ? job.chatId : t === 'channel' ? job.channelJid : null, name: t }
+      : t
+  );
+
+  for (const target of targets) {
+    const kind = target.kind;
+    const label = target.name && target.name !== target.jid ? target.name : kind;
     try {
-      if (target === 'group') {
-        if (!String(job.chatId || '').endsWith('@g.us')) {
-          results.push('group: skipped (this job was not started in a group)');
+      if (kind === 'group') {
+        const groupJid = target.jid || job.chatId;
+        if (!String(groupJid || '').endsWith('@g.us')) {
+          results.push(`group ${label}: skipped (no group jid)`);
           continue;
         }
         if (content.kind === 'text') {
-          await sock.sendMessage(job.chatId, { text: content.text });
+          await sock.sendMessage(groupJid, { text: content.text });
         } else {
-          await sock.sendMessage(job.chatId, payloadFor(content));
+          await sock.sendMessage(groupJid, payloadFor(content));
         }
-        results.push('group: ok');
-      } else if (target === 'status') {
+        results.push(`group ${label}: ok`);
+      } else if (kind === 'status') {
         if (!['text', 'image', 'video'].includes(content.kind)) {
           results.push(`status: skipped (WhatsApp status cannot carry a ${content.kind})`);
           continue;
@@ -365,10 +483,10 @@ async function postOnce(sock, job) {
           font: 1
         });
         results.push('status: ok');
-      } else if (target === 'channel') {
-        const channelJid = await resolveChannelJid(sock, settings.channelLink, () => {});
+      } else if (kind === 'channel') {
+        const channelJid = target.jid || (await resolveChannelJid(sock, settings.channelLink, () => {}));
         if (!channelJid) {
-          results.push('channel: skipped (could not resolve the channel)');
+          results.push(`channel ${label}: skipped (could not resolve it)`);
           continue;
         }
         if (content.kind === 'text') {
@@ -376,11 +494,11 @@ async function postOnce(sock, job) {
         } else {
           await sock.sendMessage(channelJid, payloadFor(content));
         }
-        results.push('channel: ok');
+        results.push(`channel ${label}: ok`);
       }
     } catch (err) {
-      results.push(`${target}: failed (${err.message})`);
-      console.error(`[autopost] ${target} post failed:`, err.message);
+      results.push(`${kind} ${label}: failed (${err.message})`);
+      console.error(`[autopost] ${kind} post failed:`, err.message);
     }
   }
 
@@ -407,7 +525,9 @@ async function postOnce(sock, job) {
 function startScheduler(getSock) {
   if (startScheduler.__started) return;
   startScheduler.__started = true;
-  load();
+  // Resume whatever was scheduled before a restart — but never clobber jobs
+  // that were created in this process already.
+  if (!state.jobs.length) load();
 
   setInterval(async () => {
     const now = Date.now();
@@ -454,8 +574,14 @@ function isActive(chatId, senderId) {
   return true;
 }
 
+function targetLabel(t) {
+  if (typeof t === 'string') return TARGET_NAMES[t] || t;
+  if (t.kind === 'status') return 'Status';
+  return t.name && t.name !== t.jid ? `${TARGET_NAMES[t.kind]} → ${t.name}` : TARGET_NAMES[t.kind] || t.kind;
+}
+
 function summary(job) {
-  const where = job.targets.map((t) => TARGET_NAMES[t]).join(', ');
+  const where = job.targets.map(targetLabel).join(', ');
   const rep = job.endless
     ? `every ${fmtInterval(job.intervalMs)} until you stop it`
     : job.count === 1
@@ -535,8 +661,8 @@ async function step(sock, message, ctx) {
     }
     const lines = mine.map(
       (j, i) =>
-        `${i + 1}. ${j.targets.map((t) => TARGET_NAMES[t]).join('+')} · next ${fmtDateTime(j.nextAt)} · ` +
-        `${j.endless ? 'endless' : `${j.sent || 0}/${j.count}`} · ${j.content.kind} · ${j.id}`
+        `${i + 1}. ${j.targets.map(targetLabel).join(' + ')}\n    next ${fmtDateTime(j.nextAt)} · ` +
+        `${j.endless ? 'endless' : `${j.sent || 0}/${j.count} sent`} · ${j.content.kind} · job ${j.id}`
     );
     await say(sock, ctx.chatId, `📋 *Scheduled in this chat*\n\n${lines.join('\n')}`, quoted);
     return true;
@@ -583,24 +709,96 @@ async function step(sock, message, ctx) {
       return true;
     }
     const map = { 1: 'group', 2: 'status', 3: 'channel' };
-    let targets = picked.map((n) => map[n]);
+    const kinds = picked.map((n) => map[n]);
+
+    // Group / channel are not one fixed chat: list them so the owner can pick
+    // exactly where the post should go.
+    const list = [];
     let note = '';
 
-    if (targets.includes('group') && !String(ctx.chatId).endsWith('@g.us')) {
-      targets = targets.filter((t) => t !== 'group');
-      note = '\n\nℹ️ Group posting only works when you start *.autopost* inside that group — so I left group out.';
-      if (!targets.length) {
-        await say(sock, ctx.chatId, '❓ You picked only *group*, but this is not a group chat. Start *.autopost* inside the group, or pick 2 (status) / 3 (channel).' + note, quoted);
-        return true;
+    if (kinds.includes('group')) {
+      const groups = await listGroups(sock);
+      if (groups.length) list.push(...groups);
+      else note += '\n\nℹ️ I am not in any group yet, so group was left out.';
+    }
+    if (kinds.includes('channel')) {
+      const channels = await listChannels(sock);
+      if (channels.length) list.push(...channels);
+      else note += '\n\nℹ️ I could not find any channel, so channel was left out.';
+    }
+
+    const fixed = kinds.includes('status') ? [{ kind: 'status', jid: null, name: 'Status' }] : [];
+
+    if (!list.length && !fixed.length) {
+      await say(sock, ctx.chatId, '❓ Nothing to post to was found.' + note + '\n\nSend *.end autopost* to cancel, or reply *2* for status.', quoted);
+      return true;
+    }
+
+    session.data.fixed = fixed;
+    session.data.pending = { list, page: 0, note };
+
+    if (!list.length) {
+      // Only status was asked for — nothing to pick.
+      session.data.targets = fixed;
+      session.step = 'when';
+      await say(sock, ctx.chatId, `✅ Where: *Status*${note}\n\n${menuWhen()}`, quoted);
+      return true;
+    }
+
+    session.step = 'pick';
+    await say(sock, ctx.chatId, (note ? note + '\n\n' : '') + listMenu(session), quoted);
+    return true;
+  }
+
+  if (session.step === 'pick') {
+    const pending = session.data.pending || { list: [], page: 0 };
+
+    if (/^(more|next|page|\+)$/i.test(text)) {
+      const totalPages = Math.max(1, Math.ceil(pending.list.length / PAGE_SIZE));
+      pending.page = (pending.page + 1) % totalPages;
+      session.data.pending = pending;
+      await say(sock, ctx.chatId, listMenu(session), quoted);
+      return true;
+    }
+
+    const pickedIdx = [];
+    if (/^(all|every|zote)$/i.test(text)) {
+      pending.list.forEach((_, i) => pickedIdx.push(i));
+    } else {
+      // "1,4", "1 4", "2-5"
+      for (const part of text.split(/[,;\s]+/).filter(Boolean)) {
+        const range = part.match(/^(\d+)\s*-\s*(\d+)$/);
+        if (range) {
+          const a = parseInt(range[1], 10);
+          const b = parseInt(range[2], 10);
+          for (let n = Math.min(a, b); n <= Math.max(a, b); n++) pickedIdx.push(n - 1);
+          continue;
+        }
+        const n = parseInt(part.replace(/[^0-9]/g, ''), 10);
+        if (Number.isFinite(n) && n > 0) pickedIdx.push(n - 1);
       }
     }
 
-    session.data.targets = targets;
+    const unique = [...new Set(pickedIdx)].filter((i) => i >= 0 && i < pending.list.length);
+    if (!unique.length) {
+      await say(
+        sock,
+        ctx.chatId,
+        `❓ Pick from the list: *1*, *3*, *1,4*, *2-5* or *all*.\n\n${listMenu(session)}`,
+        quoted
+      );
+      return true;
+    }
+
+    const chosen = unique.map((i) => pending.list[i]);
+    session.data.targets = [...(session.data.fixed || []), ...chosen];
     session.step = 'when';
+
+    const names = session.data.targets.map(targetLabel).join(', ');
     await say(
       sock,
       ctx.chatId,
-      `✅ Where: *${targets.map((t) => TARGET_NAMES[t]).join(', ')}*${note}\n\n${menuWhen()}`,
+      `✅ Where: *${names}*${pending.note || ''}\n\n${menuWhen()}`,
       quoted
     );
     return true;
