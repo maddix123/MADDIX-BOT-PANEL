@@ -34,7 +34,7 @@ const DATA_DIR = path.join(__dirname, '..', 'data');
 const STATE_FILE = path.join(DATA_DIR, 'autopost.json');
 const MEDIA_DIR = path.join(DATA_DIR, 'autopost-media');
 const SETTINGS_FILE = path.join(DATA_DIR, 'autopost-settings.json');
-const DEFAULT_SETTINGS = { statusAudience: 'contacts' };
+const DEFAULT_SETTINGS = { statusAudience: 'all' };
 
 let apSettings = { ...DEFAULT_SETTINGS };
 
@@ -589,11 +589,11 @@ async function groupParticipants(sock) {
 
 async function statusJidList(sock) {
   const seen = new Set(statusJidListSync(sock));
-  const mode = apSettings.statusAudience || 'contacts';
-  if (mode === 'groups' || mode === 'all') {
+  const mode = apSettings.statusAudience || 'all';
+  if (mode !== 'contacts') {
     for (const id of await groupParticipants(sock)) seen.add(id);
   }
-  return [...seen].slice(0, 1000);
+  return [...seen].slice(0, 5000);
 }
 
 function statusJidListSync(sock) {
@@ -606,10 +606,20 @@ function statusJidListSync(sock) {
   };
 
   for (const st of [sock?.store, global.store].filter(Boolean)) {
-    for (const id of Object.keys(st.contacts || {})) add(id);
-    for (const id of Object.keys(st.chats || {})) add(id);
+    for (const [id, c] of Object.entries(st.contacts || {})) {
+      add(id);
+      if (c?.phoneNumber) add(String(c.phoneNumber));
+      if (c?.id && String(c.id).endsWith('@s.whatsapp.net')) add(String(c.id));
+    }
+    for (const [id, c] of Object.entries(st.chats || {})) {
+      add(id);
+      if (c?.phoneNumber) add(String(c.phoneNumber));
+    }
     for (const meta of Object.values(st.groupMetadata || {})) {
-      for (const p of meta?.participants || []) add(p.id || p.jid);
+      for (const p of meta?.participants || []) {
+        add(p.id || p.jid);
+        add(p.phoneNumber);
+      }
     }
   }
 
@@ -674,7 +684,7 @@ async function postOnce(sock, job) {
           console.error(`[autopost] status rejected: ${why} raw=${JSON.stringify(out.detail)}`);
           results.push(`status: NOT DELIVERED — WhatsApp said: ${why}`);
         } else {
-          results.push(`status: ${out.text} · audience ${audience.length} contact(s)`);
+          results.push(`status: ${out.text} · sent to ${audience.length} number(s)`);
         }
       } else if (kind === 'channel') {
         const channelJid = target.jid || (await resolveChannelJid(sock, settings.channelLink, () => {}));
@@ -920,14 +930,12 @@ async function step(sock, message, ctx) {
         '👥 *STATUS AUDIENCE*',
         '',
         `Mode: *${mode}*`,
-        `• contacts — my address book only (${contacts} number${contacts === 1 ? '' : 's'})`,
-        `• groups — address book + everyone in my groups (${groups} numbers)`,
-        `• all — same as groups, capped at 1000`,
+        `• all — every number I know (address book + chats + group members): ${groups}`,
+        `• contacts — my address book only: ${contacts}`,
         '',
-        `A status now: *${(await statusJidList(sock)).length} recipient(s)*`,
+        `A status right now goes to *${(await statusJidList(sock)).length} recipient(s)*.`,
         '',
-        'Change it with *.autopost audience contacts*, *.autopost audience groups* or *.autopost audience all*.',
-        'Wider audiences reach more people but are easier to read as spam — groups is plenty for a normal status.'
+        'Change it with *.autopost audience all* or *.autopost audience contacts*.'
       ].join('\n'),
       quoted
     );
