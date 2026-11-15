@@ -804,7 +804,15 @@ async function step(sock, message, ctx) {
   if (/^\.autopost\s+undo$/i.test(text)) {
     const job = [...state.jobs].reverse().find((j) => j.lastMsgId && j.lastChannelJid);
     if (!job) {
-      await say(sock, ctx.chatId, '🤷 I have no channel post from this bot that I can delete.', quoted);
+      await say(
+        sock,
+        ctx.chatId,
+        '🤷 I do not have the id of any channel post to delete.\n\n' +
+          'The bot only started recording post ids now, so anything sent before that ' +
+          'has to be removed by hand: open the channel → long-press the post → *Delete*.\n' +
+          'Any post made from now on can be removed with *.autopost undo*.',
+        quoted
+      );
       return true;
     }
     try {
