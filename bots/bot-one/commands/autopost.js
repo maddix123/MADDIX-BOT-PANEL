@@ -431,6 +431,56 @@ async function downloadTo(sock, message, jobId, info) {
   return file;
 }
 
+// ------------------------------------------------------------- delivery proof
+// "ok" from sendMessage only means the frame was written to the socket. WhatsApp
+// accepts a post and then silently drops it in several situations (wrong role, a
+// newsletter that no longer exists, a companion-device restriction...). To be able
+// to say what really happened we watch the message's own status updates: a server
+// ack (>= 2) means it is on WhatsApp's side, ERROR (0) means it was rejected.
+const ackWaiters = new Map();
+
+function watchAcks(sock) {
+  if (!sock || !sock.ev || sock.__apAckWatch) return;
+  sock.__apAckWatch = true;
+  try {
+    sock.ev.on('messages.update', (updates) => {
+      for (const u of updates || []) {
+        const id = u?.key?.id;
+        if (!id) continue;
+        const waiter = ackWaiters.get(id);
+        if (!waiter) continue;
+        const st = Number(u.update?.status);
+        if (st === 0) waiter('rejected');
+        else if (st >= 2) waiter('confirmed');
+      }
+    });
+  } catch (err) {
+    console.error('[autopost] could not watch acks:', err.message);
+  }
+}
+
+/** Send, then wait for WhatsApp's own verdict on the message. */
+async function sendVerified(sock, jid, payload, waitMs = 15000) {
+  watchAcks(sock);
+  const sent = await sock.sendMessage(jid, payload);
+  const id = sent?.key?.id;
+  if (!id) return 'sent';
+  const verdict = await new Promise((resolve) => {
+    const timer = setTimeout(() => {
+      ackWaiters.delete(id);
+      resolve('noack');
+    }, waitMs);
+    ackWaiters.set(id, (v) => {
+      clearTimeout(timer);
+      ackWaiters.delete(id);
+      resolve(v);
+    });
+  });
+  if (verdict === 'confirmed') return 'ok';
+  if (verdict === 'rejected') return 'REJECTED';
+  return 'sent (WhatsApp gave no confirmation)';
+}
+
 // -------------------------------------------------------------------- posting
 function payloadFor(content) {
   const caption = content.text || '';
@@ -525,12 +575,16 @@ async function postOnce(sock, job) {
           );
           continue;
         }
-        if (content.kind === 'text') {
-          await sock.sendMessage(channelJid, { text: content.text });
+        const verdict =
+          content.kind === 'text'
+            ? await sendVerified(sock, channelJid, { text: content.text })
+            : await sendVerified(sock, channelJid, payloadFor(content));
+        job.lastVerdict = verdict;
+        if (verdict === 'REJECTED') {
+          results.push(`channel ${meta.name}: NOT DELIVERED (WhatsApp rejected the post)`);
         } else {
-          await sock.sendMessage(channelJid, payloadFor(content));
+          results.push(`channel ${meta.name}: ${verdict}`);
         }
-        results.push(`channel ${label}: ok`);
       }
     } catch (err) {
       results.push(`${kind} ${label}: failed (${err.message})`);
@@ -544,7 +598,7 @@ async function postOnce(sock, job) {
 
   // Tell the owner in the chat where they set it up — silence was the worst
   // part of "it says posted but nothing appeared".
-  const problems = results.filter((r) => /NOT SENT|failed|skipped/i.test(r));
+  const problems = results.filter((r) => /NOT SENT|NOT DELIVERED|failed|skipped|no confirmation/i.test(r));
   if (problems.length) {
     try {
       await sock.sendMessage(job.chatId, {
@@ -602,7 +656,11 @@ function startScheduler(getSock) {
       if (now - s.at > SESSION_TTL_MS) sessions.delete(key);
     }
 
-    const due = state.jobs.filter((j) => j.active && j.nextAt && new Date(j.nextAt).getTime() <= now);
+    // !j.running matters: a channel post waits for WhatsApp's ack, which can
+    // outlast a tick — without this the same job is fired twice.
+    const due = state.jobs.filter(
+      (j) => j.active && !j.running && j.nextAt && new Date(j.nextAt).getTime() <= now
+    );
     if (!due.length) return;
 
     const sock = typeof getSock === 'function' ? getSock() : null;
@@ -750,7 +808,9 @@ async function step(sock, message, ctx) {
       (j, i) =>
         `${i + 1}. ${j.targets.map(targetLabel).join(' + ')}\n    next ${fmtDateTime(j.nextAt)} · ` +
         `${j.endless ? 'endless' : `${j.sent || 0}/${j.count} sent`} · ${j.content.kind} · job ${j.id}` +
-        (j.lastResult && /NOT SENT|failed|skipped/i.test(j.lastResult) ? `\n    ⚠️ last run: ${j.lastResult}` : '')
+        (j.lastResult && /NOT SENT|NOT DELIVERED|failed|skipped|no confirmation/i.test(j.lastResult)
+          ? `\n    ⚠️ last run: ${j.lastResult}`
+          : '')
     );
     await say(sock, ctx.chatId, `📋 *Scheduled in this chat*\n\n${lines.join('\n')}`, quoted);
     return true;
