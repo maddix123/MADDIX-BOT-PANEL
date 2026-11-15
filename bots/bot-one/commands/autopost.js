@@ -237,15 +237,37 @@ async function listGroups(sock) {
   }
 }
 
+/**
+ * What the bot is allowed to do in a channel.
+ * WhatsApp only lets OWNER/ADMIN accounts post; a SUBSCRIBER send is accepted
+ * locally and then silently dropped, which is exactly the "posted ok but nothing
+ * appeared" trap — so the role is checked before every channel post.
+ */
+async function channelMeta(sock, jid) {
+  const out = { jid, name: jid, role: null, canPost: false };
+  if (typeof sock.newsletterMetadata !== 'function') return out;
+  try {
+    const md = await sock.newsletterMetadata('jid', jid);
+    if (md) {
+      if (md.name) out.name = md.name;
+      const role = md.viewer_metadata?.role || md.viewerMetadata?.role || md.role || null;
+      if (role) out.role = String(role).toUpperCase();
+      out.canPost = ['ADMIN', 'OWNER'].includes(out.role);
+    }
+  } catch (err) {
+    console.error('[autopost] newsletter metadata failed for', jid, '->', err.message);
+  }
+  return out;
+}
+
 /** Every channel we know about (branding channel + any channel we have seen). */
 async function listChannels(sock) {
   if (Date.now() - channelCache.at < LIST_CACHE_MS && channelCache.list.length) return channelCache.list;
 
   const found = new Map();
-  const add = (jid, name) => {
+  const add = (jid) => {
     if (!jid || !String(jid).endsWith('@newsletter')) return;
-    const prev = found.get(jid);
-    found.set(jid, { kind: 'channel', jid, name: name || prev?.name || jid });
+    if (!found.has(jid)) found.set(jid, { kind: 'channel', jid, name: jid, role: null, canPost: false });
   };
 
   try {
@@ -261,16 +283,14 @@ async function listChannels(sock) {
     for (const key of Object.keys(st.contacts || {})) if (String(key).endsWith('@newsletter')) add(key);
   }
 
-  // ask WhatsApp for the real names
+  // real name + what we are allowed to do there
+  const list = [];
   for (const ch of found.values()) {
-    if (ch.name !== ch.jid || typeof sock.newsletterMetadata !== 'function') continue;
-    try {
-      const md = await sock.newsletterMetadata('jid', ch.jid);
-      if (md?.name) ch.name = md.name;
-    } catch (e) {}
+    const meta = await channelMeta(sock, ch.jid);
+    list.push({ ...ch, ...meta });
   }
 
-  const list = [...found.values()].sort((a, b) => a.name.localeCompare(b.name));
+  list.sort((a, b) => a.name.localeCompare(b.name));
   channelCache = { at: Date.now(), list };
   return list;
 }
@@ -293,8 +313,10 @@ function listMenu(session) {
     const n = page * PAGE_SIZE + i + 1;
     if (item.kind === 'group') {
       lines.push(`${n}. *${item.name}*${item.size ? ` — ${item.size} members` : ''}`);
+    } else if (item.canPost) {
+      lines.push(`${n}. *${item.name}* — ✅ I can post here (${item.role.toLowerCase()})`);
     } else {
-      lines.push(`${n}. *${item.name}*`);
+      lines.push(`${n}. *${item.name}* — ⚠️ I am NOT an admin here, so I cannot post`);
     }
   });
 
@@ -489,6 +511,16 @@ async function postOnce(sock, job) {
           results.push(`channel ${label}: skipped (could not resolve it)`);
           continue;
         }
+        // A subscriber "send" is accepted locally and dropped by WhatsApp, so
+        // verify we are an admin before claiming success.
+        const meta = await channelMeta(sock, channelJid);
+        if (!meta.canPost) {
+          results.push(
+            `channel ${meta.name}: NOT SENT (the bot is ${meta.role ? meta.role.toLowerCase() : 'not an admin'} there — ` +
+              'make this number an admin of the channel)'
+          );
+          continue;
+        }
         if (content.kind === 'text') {
           await sock.sendMessage(channelJid, { text: content.text });
         } else {
@@ -505,6 +537,20 @@ async function postOnce(sock, job) {
   job.sent = (job.sent || 0) + 1;
   job.lastRunAt = new Date().toISOString();
   job.lastResult = results.join(' | ');
+
+  // Tell the owner in the chat where they set it up — silence was the worst
+  // part of "it says posted but nothing appeared".
+  const problems = results.filter((r) => /NOT SENT|failed|skipped/i.test(r));
+  if (problems.length) {
+    try {
+      await sock.sendMessage(job.chatId, {
+        text:
+          '⚠️ *AUTOPOST PROBLEM*\n\n' +
+          problems.map((p) => `• ${p}`).join('\n') +
+          '\n\nSend *.autopost channels* to see what I am allowed to post to.'
+      });
+    } catch (e) {}
+  }
 
   if (job.endless) {
     job.nextAt = new Date(Date.now() + job.intervalMs).toISOString();
@@ -653,6 +699,27 @@ async function step(sock, message, ctx) {
   }
 
   // ------------------------------------------- list / stop (any time)
+  if (/^\.autopost\s+(channels?|newsletters?)$/i.test(text)) {
+    const channels = await listChannels(sock);
+    if (!channels.length) {
+      await say(sock, ctx.chatId, '📭 I could not find any WhatsApp channel. Open the channel once from this account, then try again.', quoted);
+      return true;
+    }
+    const lines = channels.map(
+      (c, i) =>
+        `${i + 1}. *${c.name}*\n    ${c.canPost ? `✅ can post (${c.role.toLowerCase()})` : `⚠️ cannot post (${c.role ? c.role.toLowerCase() : 'unknown role'})`} · \`${c.jid}\``
+    );
+    await say(
+      sock,
+      ctx.chatId,
+      '📢 *Channels I know about*\n\n' +
+        lines.join('\n') +
+        '\n\nWhatsApp only lets an admin post to a channel — add this number as an admin in *Channel info → Admins* and run *.autopost* again.',
+      quoted
+    );
+    return true;
+  }
+
   if (/^\.autopost\s+(list|jobs)$/i.test(text)) {
     const mine = state.jobs.filter((j) => j.chatId === ctx.chatId && j.active);
     if (!mine.length) {
@@ -662,7 +729,8 @@ async function step(sock, message, ctx) {
     const lines = mine.map(
       (j, i) =>
         `${i + 1}. ${j.targets.map(targetLabel).join(' + ')}\n    next ${fmtDateTime(j.nextAt)} · ` +
-        `${j.endless ? 'endless' : `${j.sent || 0}/${j.count} sent`} · ${j.content.kind} · job ${j.id}`
+        `${j.endless ? 'endless' : `${j.sent || 0}/${j.count} sent`} · ${j.content.kind} · job ${j.id}` +
+        (j.lastResult && /NOT SENT|failed|skipped/i.test(j.lastResult) ? `\n    ⚠️ last run: ${j.lastResult}` : '')
     );
     await say(sock, ctx.chatId, `📋 *Scheduled in this chat*\n\n${lines.join('\n')}`, quoted);
     return true;
@@ -791,6 +859,26 @@ async function step(sock, message, ctx) {
     }
 
     const chosen = unique.map((i) => pending.list[i]);
+
+    const blocked = chosen.filter((c) => c.kind === 'channel' && c.canPost === false);
+    if (blocked.length) {
+      await say(
+        sock,
+        ctx.chatId,
+        '❌ I cannot post to ' +
+          blocked.map((b) => `*${b.name}*`).join(', ') +
+          (blocked.length === 1 ? ' — I am' : ' — I am') +
+          ' only a subscriber there, and WhatsApp silently drops anything a non-admin sends.\n\n' +
+          '👉 Open the channel → *Channel info → Admins* and add this number (' +
+          (String(settings.ownerNumber || '').replace(/\D/g, '') || 'this bot') +
+          ') as an admin, then run *.autopost* again.\n\n' +
+          'You can also pick a group or status instead:',
+        quoted
+      );
+      await say(sock, ctx.chatId, listMenu(session), quoted);
+      return true;
+    }
+
     session.data.targets = [...(session.data.fixed || []), ...chosen];
     session.step = 'when';
 
@@ -870,7 +958,7 @@ async function step(sock, message, ctx) {
  */
 async function handle(sock, message, ctx) {
   const text = (ctx.rawText || '').trim();
-  const looksLikeAutopost = /^\.autopost(\s+(list|jobs|stop|off|cancel))?\s*$/i.test(text);
+  const looksLikeAutopost = /^\.autopost(\s+(list|jobs|stop|off|cancel|channels?|newsletters?))?\s*$/i.test(text);
   const isEnd = /^\.end\s*autopost$/i.test(text);
   const inSession = isActive(ctx.chatId, ctx.senderId);
 
