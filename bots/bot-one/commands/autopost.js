@@ -249,7 +249,11 @@ async function channelMeta(sock, jid) {
   try {
     const md = await sock.newsletterMetadata('jid', jid);
     if (md) {
-      if (md.name) out.name = md.name;
+      // rc14 nests the channel's own fields under thread_metadata and proto
+      // strings come back as { text } / { id }
+      const raw = md.name || md.thread_metadata?.name || md.threadMetadata?.name;
+      const nm = typeof raw === 'string' ? raw : raw?.text || raw?.id;
+      if (nm) out.name = nm;
       const role = md.viewer_metadata?.role || md.viewerMetadata?.role || md.role || null;
       if (role) out.role = String(role).toUpperCase();
       out.canPost = ['ADMIN', 'OWNER'].includes(out.role);
@@ -514,7 +518,7 @@ async function postOnce(sock, job) {
         // A subscriber "send" is accepted locally and dropped by WhatsApp, so
         // verify we are an admin before claiming success.
         const meta = await channelMeta(sock, channelJid);
-        if (!meta.canPost) {
+        if (!meta.canPost && meta.role) {
           results.push(
             `channel ${meta.name}: NOT SENT (the bot is ${meta.role ? meta.role.toLowerCase() : 'not an admin'} there — ` +
               'make this number an admin of the channel)'
@@ -574,6 +578,22 @@ function startScheduler(getSock) {
   // Resume whatever was scheduled before a restart — but never clobber jobs
   // that were created in this process already.
   if (!state.jobs.length) load();
+
+  // Log the channel roles once per boot so "it says sent but nothing appeared"
+  // can be answered straight from pm2 logs.
+  setTimeout(async () => {
+    try {
+      const sock = getSock();
+      if (!sock) return;
+      const list = await listChannels(sock);
+      if (!list.length) return console.log('[autopost] no channels seen by this account yet');
+      for (const c of list) {
+        console.log(`[autopost] channel "${c.name}" ${c.jid} role=${c.role || 'unknown'} canPost=${c.canPost}`);
+      }
+    } catch (err) {
+      console.error('[autopost] channel diagnostic failed:', err.message);
+    }
+  }, 45000);
 
   setInterval(async () => {
     const now = Date.now();
@@ -860,7 +880,7 @@ async function step(sock, message, ctx) {
 
     const chosen = unique.map((i) => pending.list[i]);
 
-    const blocked = chosen.filter((c) => c.kind === 'channel' && c.canPost === false);
+    const blocked = chosen.filter((c) => c.kind === 'channel' && c.canPost === false && c.role);
     if (blocked.length) {
       await say(
         sock,
