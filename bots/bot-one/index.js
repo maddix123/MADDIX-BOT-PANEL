@@ -143,6 +143,21 @@ async function startXeonBotInc() {
     XeonBotInc.ev.on('messages.upsert', async chatUpdate => {
         try {
             const mek = chatUpdate.messages[0]
+            // ------------------------------------------------------------------
+            // Undecryptable messages used to vanish here without a trace: the
+            // panel showed "no reply" and nobody could tell whether the command
+            // had arrived at all. WhatsApp sends these as CIPHERTEXT stubs, most
+            // often right after a NEW device is linked (the group's sender key
+            // for that device has not been distributed yet — WhatsApp normally
+            // re-sends on our retry receipt, sometimes it does not).
+            // Log them so the panel shows exactly what happened.
+            // ------------------------------------------------------------------
+            if (!mek.message && (mek.messageStubType === 2 || mek.messageStubParameters)) {
+                const from = mek.key?.participant || mek.key?.remoteJid
+                const why = (mek.messageStubParameters || []).join(', ') || 'undecryptable'
+                console.warn(`⚠️ Could not read a message from ${from} in ${mek.key?.remoteJid}: ${why}`)
+                return
+            }
             if (!mek.message) return
             mek.message = (Object.keys(mek.message)[0] === 'ephemeralMessage') ? mek.message.ephemeralMessage.message : mek.message
             if (mek.key && mek.key.remoteJid === 'status@broadcast') {
