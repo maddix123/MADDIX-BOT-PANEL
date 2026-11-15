@@ -12,6 +12,7 @@ import { stopBot, restartBot } from '../services/botDeploy.js';
 import { awardBot, resolveUser } from '../services/award.js';
 import { refundBot, balanceOf, formatDays } from '../services/daybank.js';
 import Payment from '../models/Payment.js';
+import { transactionStatus, normalizeStatus, pickStatus, LivePayError } from '../services/livepay.js';
 import fs from 'fs';
 import path from 'path';
 import { fileURLToPath } from 'url';
@@ -380,6 +381,67 @@ router.get('/bots', authenticate, requireAdmin, async (req, res) => {
     res.json({ bots });
   } catch (err) {
     res.status(500).json({ error: 'Failed to get bots' });
+  }
+});
+
+// ---------------------------------------------------------------------------
+// Audit every "success" payment against LivePay. A payment marked paid here but
+// failed/unknown at the provider means a bot was deployed without money.
+// Report-only by default; ?fix=1 marks the payment failed and notes why.
+// ---------------------------------------------------------------------------
+router.post('/payments/reconcile', authenticate, requireAdmin, async (req, res) => {
+  const fix = String(req.query.fix || req.body?.fix || '') === '1' || req.body?.fix === true;
+  try {
+    const payments = await Payment.find({ status: { $in: ['success', 'pending'] } })
+      .sort({ createdAt: -1 })
+      .limit(500);
+    const report = [];
+
+    for (const payment of payments) {
+      let providerState = null;
+      let providerMessage = null;
+      try {
+        const data = await transactionStatus(payment.reference);
+        providerState = normalizeStatus(pickStatus(data));
+        providerMessage = data?.message || data?.transaction?.message || null;
+      } catch (err) {
+        providerState = err instanceof LivePayError && err.status === 404 ? 'not-found' : 'error';
+        providerMessage = err.message;
+      }
+
+      const mismatch =
+        (payment.status === 'success' && providerState !== 'success') ||
+        (payment.status === 'pending' && providerState === 'failed');
+      if (mismatch && fix) {
+        payment.status = 'failed';
+        payment.message =
+          payment.status === 'pending'
+            ? `Reconciled: provider says ${providerState}${providerMessage ? ' (' + providerMessage + ')' : ''}.`
+            : `Reconciled: provider says ${providerState}${providerMessage ? ' (' + providerMessage + ')' : ''} — was credited without money.`;
+        await payment.save();
+      }
+
+      report.push({
+        reference: payment.reference,
+        amount: payment.amount,
+        currency: payment.currency,
+        payer: payment.payerMsisdn,
+        paidAt: payment.paidAt,
+        ourStatus: payment.status,
+        providerState,
+        providerMessage,
+        mismatch,
+        fixed: mismatch && fix,
+        botInstance: payment.botInstance || null,
+        user: payment.user
+      });
+    }
+
+    const bad = report.filter((r) => r.mismatch);
+    console.log(`[RECONCILE] checked ${report.length} paid payments, ${bad.length} mismatch(es)${fix ? ' (fixed)' : ''}`);
+    res.json({ success: true, checked: report.length, mismatches: bad.length, fixed: fix, payments: report });
+  } catch (err) {
+    res.status(500).json({ error: err.message });
   }
 });
 

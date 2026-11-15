@@ -18,6 +18,7 @@ import { fulfilHire } from '../services/hire.js';
 import { awardBot } from '../services/award.js';
 import {
   collectMoney,
+  transactionStatus,
   minAmount,
   currency as cur,
   newReference,
@@ -288,11 +289,44 @@ webhookRouter.post('/livepay', async (req, res) => {
 
     const state = normalizeStatus(payload.status || pickStatus(payload));
     if (state === 'success' && payment.status !== 'success') {
+      // A signed "success" is a claim, not proof — LivePay's own transaction
+      // record is the source of truth. Without this check a webhook that claims
+      // success on a collection the provider later refused (expired, cancelled,
+      // never approved) still deployed a free bot.
+      let providerState = null;
+      try {
+        const data = await transactionStatus(payment.reference);
+        providerState = normalizeStatus(pickStatus(data));
+        if (data?.internal_reference) payment.internalReference = data.internal_reference;
+        if (data?.provider_transaction_id) payment.providerTransactionId = data.provider_transaction_id;
+        if (data?.charge) payment.charge = Number(data.charge) || payment.charge;
+        if (data?.message) payment.message = data.message;
+      } catch (err) {
+        if (!(err instanceof LivePayError && err.status === 404)) {
+          console.warn(`[LIVEPAY WEBHOOK] ${reference}: could not confirm with LivePay — ${err.message}`);
+        }
+      }
+
+      if (providerState === 'failed') {
+        payment.status = 'failed';
+        payment.message = `Provider reports ${payment.message || 'payment failed'} — not credited.`;
+        await payment.save();
+        console.warn(`[LIVEPAY WEBHOOK] ${reference} claimed success but LivePay says FAILED — not credited`);
+        return res.status(200).json({ received: true, matched: true, credited: false, reason: 'provider-failed' });
+      }
+
+      if (providerState !== 'success') {
+        // not confirmed yet: leave it pending so the poller settles it later
+        await payment.save();
+        console.warn(`[LIVEPAY WEBHOOK] ${reference} claimed success but LivePay has not confirmed (state=${providerState}) — waiting`);
+        return res.status(200).json({ received: true, matched: true, credited: false, reason: 'unconfirmed' });
+      }
+
       payment.status = 'success';
       payment.paidAt = new Date();
       await payment.save();
       await fulfilHire(payment);
-      console.log(`[LIVEPAY WEBHOOK] ${reference} paid ${payment.currency} ${payment.amount} — bot deployed`);
+      console.log(`[LIVEPAY WEBHOOK] ${reference} paid ${payment.currency} ${payment.amount} (confirmed by LivePay) — bot deployed`);
     } else if (state === 'failed' && payment.status === 'pending') {
       payment.status = 'failed';
       await payment.save();
