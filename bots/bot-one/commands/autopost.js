@@ -331,6 +331,59 @@ function pageOf(list, page) {
   return list.slice(start, start + PAGE_SIZE);
 }
 
+// ------------------------------------------------------- pick by name / mention
+// Numbers are fine for a short list; with 200 groups people want to type the
+// name instead ("@Maddix Support Group"). Matching ignores case, emoji, @ and
+// punctuation, and a jid fragment works too.
+function nameKey(value) {
+  return String(value || '')
+    .toLowerCase()
+    .replace(/^@+/, '')
+    .replace(/[^\p{L}\p{N}]+/gu, ' ')
+    .replace(/\s+/g, ' ')
+    .trim();
+}
+
+function matchByName(list, query) {
+  const q = nameKey(query);
+  const digits = String(query || '').replace(/\D/g, '');
+  const exact = [];
+  const partial = [];
+  list.forEach((item, i) => {
+    const key = nameKey(item.name);
+    const jidDigits = String(item.jid || '').replace(/\D/g, '');
+    if (!q && !digits) return;
+    if ((q && key === q) || (digits.length >= 5 && jidDigits.endsWith(digits))) exact.push(i);
+    else if (q && key.includes(q)) partial.push(i);
+  });
+  return exact.length ? exact : partial;
+}
+
+function commonScore(a, b) {
+  if (!a || !b) return 0;
+  if (a === b) return 1;
+  const short = a.length <= b.length ? a : b;
+  const long = a.length <= b.length ? b : a;
+  if (long.includes(short) && short.length >= 3) return 0.9;
+  let hits = 0;
+  const pool = long.split('');
+  for (const ch of short) {
+    const at = pool.indexOf(ch);
+    if (at >= 0) {
+      hits++;
+      pool.splice(at, 1);
+    }
+  }
+  return hits / Math.max(short.length, long.length);
+}
+
+function numbered(list, idxs, max = 10) {
+  return idxs
+    .slice(0, max)
+    .map((i) => `${i + 1}. *${list[i].name}*`)
+    .join('\n');
+}
+
 function listMenu(session) {
   const { list, page } = session.data.pending;
   const slice = pageOf(list, page);
@@ -358,7 +411,10 @@ function listMenu(session) {
     lines.join('\n'),
     '',
     totalPages > 1 ? `_Page ${page + 1} of ${totalPages} — send *more* for the next page._` : '',
-    'Reply with the number(s): *1*, *3*, *1,4*, *2-5* or *all*.',
+    'Reply with the number(s) — *1*, *3*, *1,4*, *2-5*, *all* — or just *mention the name*:',
+    '   • *Family* or *@Family* — matches a group or channel by name',
+    '   • *@Family, Mods99* — several at once',
+    '   • *here* — the group you are sending this from',
     '',
     '_Send_ *.end autopost* _to cancel._'
   ]
@@ -1393,8 +1449,63 @@ async function step(sock, message, ctx) {
     }
 
     const pickedIdx = [];
-    if (/^(all|every|zote)$/i.test(text)) {
+
+    // "here" -> the group this command was sent from
+    if (/^(here|this|hii|chat hii)$/i.test(text)) {
+      const here = pending.list.findIndex((x) => x.jid && x.jid === ctx.chatId);
+      if (here >= 0) {
+        pickedIdx.push(here);
+      } else {
+        const groups = await listGroups(sock);
+        const g = groups.find((x) => x.jid === ctx.chatId);
+        if (g) {
+          pending.list.push(g);
+          pickedIdx.push(pending.list.length - 1);
+        } else {
+          await say(sock, ctx.chatId, '❓ This chat is not in the list. Reply with a number or a name instead.', quoted);
+          return true;
+        }
+      }
+    } else if (/^(all|every|zote)$/i.test(text)) {
       pending.list.forEach((_, i) => pickedIdx.push(i));
+    } else if (/[a-z@]/i.test(text) && !/^(more|next|page|\+)$/i.test(text)) {
+      // typed a name / mention instead of numbers
+      const queries = text
+        .split(/[,;]+/)
+        .map((v) => v.trim())
+        .filter(Boolean);
+      const ambiguous = [];
+      const missing = [];
+
+      for (const q of queries) {
+        const hits = matchByName(pending.list, q);
+        if (hits.length === 1) pickedIdx.push(hits[0]);
+        else if (hits.length > 1) ambiguous.push({ q, hits });
+        else missing.push(q);
+      }
+
+      if (ambiguous.length || missing.length) {
+        const parts = ['🔎 *I need one more detail*', ''];
+        for (const a of ambiguous) {
+          parts.push(`*${a.q}* matches ${a.hits.length} places — reply with the number:`);
+          parts.push(numbered(pending.list, a.hits));
+          parts.push('');
+        }
+        for (const q of missing) {
+          const near = pending.list
+            .map((item, i) => ({ i, score: commonScore(nameKey(item.name), nameKey(q)) }))
+            .filter((x) => x.score >= 0.45)
+            .sort((a, b) => b.score - a.score)
+            .slice(0, 5)
+            .map((x) => x.i);
+          parts.push(`❓ Nothing matched *${q}*.`);
+          if (near.length) parts.push('Closest:\n' + numbered(pending.list, near));
+          parts.push('');
+        }
+        parts.push('Send a number, an exact name, or *all*.');
+        await say(sock, ctx.chatId, parts.join('\n'), quoted);
+        return true;
+      }
     } else {
       // "1,4", "1 4", "2-5"
       for (const part of text.split(/[,;\s]+/).filter(Boolean)) {
