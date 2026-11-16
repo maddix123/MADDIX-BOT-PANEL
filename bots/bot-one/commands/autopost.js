@@ -869,6 +869,41 @@ function summary(job) {
 
 async function finish(sock, chatId, quoted, session) {
   const d = session.data;
+
+  // Editing an existing job: keep its id, replace everything else.
+  if (session.editJobId) {
+    const job = state.jobs.find((j) => j.id === session.editJobId && j.chatId === chatId);
+    if (job) {
+      const oldFile = job.content && job.content.file;
+      const newFile = d.content && d.content.file;
+      // only the parts the owner actually walked through are replaced
+      if (d.targets) job.targets = d.targets;
+      if (d.when) job.nextAt = d.when.toISOString();
+      if (d.repeat) {
+        job.intervalMs = d.repeat.intervalMs || job.intervalMs || 86400000;
+        job.count = d.repeat.endless ? null : d.repeat.count;
+        job.endless = !!d.repeat.endless;
+        job.sent = 0;
+      }
+      if (d.content) job.content = d.content;
+      job.active = true;
+      job.paused = false;
+      delete job.pausedAt;
+      delete job.lastResult;
+      delete job.lastVerdict;
+      save();
+      if (oldFile && oldFile !== newFile) {
+        try { fs.unlinkSync(oldFile); } catch (e) {}
+      }
+      await say(
+        sock,
+        chatId,
+        summary(job).replace('✅ *AUTOPOST SCHEDULED*', '✅ *AUTOPOST UPDATED*').replace('Job: ' + job.id, 'Job: ' + job.id + ' (edited)'),
+        quoted
+      );
+      return;
+    }
+  }
   const job = {
     id: `AP${Date.now().toString().slice(-6)}`,
     chatId,
@@ -1019,20 +1054,248 @@ async function step(sock, message, ctx) {
   }
 
   if (/^\.autopost\s+(list|jobs)$/i.test(text)) {
-    const mine = state.jobs.filter((j) => j.chatId === ctx.chatId && j.active);
+    const mine = state.jobs.filter((j) => j.chatId === ctx.chatId && (j.active || j.paused));
     if (!mine.length) {
       await say(sock, ctx.chatId, '📭 Nothing scheduled in this chat.', quoted);
       return true;
     }
     const lines = mine.map(
       (j, i) =>
-        `${i + 1}. ${j.targets.map(targetLabel).join(' + ')}\n    next ${fmtDateTime(j.nextAt)} · ` +
+        `${i + 1}. ${j.paused ? '⏸' : '▶'} ${j.targets.map(targetLabel).join(' + ')}\n    ` +
+        `${j.paused ? 'paused' : 'next ' + fmtDateTime(j.nextAt)} · ` +
         `${j.endless ? 'endless' : `${j.sent || 0}/${j.count} sent`} · ${j.content.kind} · job ${j.id}` +
         (j.lastResult && /NOT SENT|NOT DELIVERED|failed|skipped/i.test(j.lastResult)
           ? `\n    ⚠️ last run: ${j.lastResult}`
           : '')
     );
-    await say(sock, ctx.chatId, `📋 *Scheduled in this chat*\n\n${lines.join('\n')}`, quoted);
+    await say(
+      sock,
+      ctx.chatId,
+      `📋 *Scheduled in this chat*\n\n${lines.join('\n')}\n\n` +
+        'Manage one with:\n' +
+        '• *.autopost pause <job>* / *.autopost resume <job>*\n' +
+        '• *.autopost delete <job>*\n' +
+        '• *.autopost edit <job>* — change where / when / repeat / content\n' +
+        '_Use the job id (AP...) or "all" for every job in this chat._',
+      quoted
+    );
+    return true;
+  }
+
+  // ------------------------------------------------- pause / resume / delete
+  const manageable = /^\.autopost\s+(pause|resume|unpause|delete|remove|show|info|stop|off|cancel)(?:\s+(\S+))?\s*$/i.exec(text);
+  if (manageable) {
+    const action = manageable[1].toLowerCase();
+    const arg = (manageable[2] || '').toUpperCase();
+    const all = !arg || arg === 'ALL';
+    const mine = state.jobs.filter((j) => j.chatId === ctx.chatId);
+    const picked = all ? mine : mine.filter((j) => j.id.toUpperCase() === arg);
+
+    if (!mine.length) {
+      await say(sock, ctx.chatId, '📭 Nothing is scheduled in this chat.', quoted);
+      return true;
+    }
+    if (!picked.length) {
+      await say(
+        sock,
+        ctx.chatId,
+        `❓ No job *${arg}* here. Send *.autopost list* to see the ids:\n\n` +
+          mine.map((j) => `• ${j.id} — ${j.targets.map(targetLabel).join(' + ')} (${j.content.kind})`).join('\n'),
+        quoted
+      );
+      return true;
+    }
+
+    if (action === 'pause') {
+      if (action === 'pause' && !all) {
+        // only pause what is actually running
+      }
+      const running = picked.filter((j) => j.active);
+      running.forEach((j) => {
+        j.active = false;
+        j.paused = true;
+        j.pausedAt = new Date().toISOString();
+      });
+      save();
+      await say(
+        sock,
+        ctx.chatId,
+        running.length
+          ? `⏸ Paused ${running.map((j) => j.id).join(', ')}. Nothing will post until you send *.autopost resume <job>*.`
+          : '⏸ Those jobs are already paused.',
+        quoted
+      );
+      return true;
+    }
+
+    if (action === 'resume' || action === 'unpause') {
+      const now = Date.now();
+      const paused = picked.filter((j) => j.paused || !j.active);
+      paused.forEach((j) => {
+        j.active = true;
+        j.paused = false;
+        delete j.pausedAt;
+        if (!j.nextAt || new Date(j.nextAt).getTime() <= now) {
+          j.nextAt = new Date(now + (j.intervalMs || 86400000)).toISOString();
+        }
+      });
+      save();
+      await say(
+        sock,
+        ctx.chatId,
+        paused.length
+          ? `▶ Resumed ${paused
+              .map((j) => `${j.id} (next ${fmtDateTime(j.nextAt)})`)
+              .join(', ')}.`
+          : '▶ Those jobs are already running.',
+        quoted
+      );
+      return true;
+    }
+
+    if (action === 'show' || action === 'info') {
+      const j = picked[0];
+      const rep = j.endless
+        ? `endless, every ${fmtInterval(j.intervalMs)}`
+        : j.count === 1
+          ? 'once'
+          : `${j.count} times, every ${fmtInterval(j.intervalMs)}`;
+      await say(
+        sock,
+        ctx.chatId,
+        [
+          `🆔 *${j.id}* — ${j.paused ? 'paused' : j.active ? 'running' : 'finished'}`,
+          '',
+          `📍 Where: ${j.targets.map(targetLabel).join(' + ')}`,
+          `🕒 ${j.paused ? 'paused' : 'next ' + fmtDateTime(j.nextAt)}`,
+          `🔁 Repeat: ${rep}`,
+          `📝 Content: ${j.content.kind}${j.content.text ? ' — ' + j.content.text.slice(0, 60) : ''}`,
+          `📊 ${j.endless ? 'endless' : `${j.sent || 0}/${j.count} sent`}`,
+          j.lastResult ? `\nLast run: ${j.lastResult}` : '',
+          '',
+          'Edit with *.autopost edit ' + j.id + '*, cancel with *.autopost delete ' + j.id + '*.'
+        ].join('\n'),
+        quoted
+      );
+      return true;
+    }
+
+    // delete / remove / stop / off / cancel
+    for (const j of picked) {
+      if (j.content && j.content.file) {
+        try { fs.unlinkSync(j.content.file); } catch (e) {}
+      }
+      state.jobs.splice(state.jobs.indexOf(j), 1);
+    }
+    save();
+    await say(
+      sock,
+      ctx.chatId,
+      `🗑️ Deleted ${picked.map((j) => j.id).join(', ')}. Its saved media was removed too.`,
+      quoted
+    );
+    return true;
+  }
+
+  // ------------------------------------------------------------------- edit
+  const edit = /^\.autopost\s+edit\s+(\S+)(?:\s+(content|text|when|next|repeat)(?:\s+([\s\S]+))?)?\s*$/i.exec(text);
+  if (edit) {
+    const id = edit[1].toUpperCase();
+    const what = (edit[2] || '').toLowerCase();
+    const value = (edit[3] || '').trim();
+    const job = state.jobs.find((j) => j.chatId === ctx.chatId && j.id.toUpperCase() === id);
+
+    if (!job) {
+      const mine = state.jobs.filter((j) => j.chatId === ctx.chatId);
+      await say(
+        sock,
+        ctx.chatId,
+        `❓ No job *${id}* here.` +
+          (mine.length ? '\n\n' + mine.map((j) => `• ${j.id} — ${j.targets.map(targetLabel).join(' + ')}`).join('\n') : ''),
+        quoted
+      );
+      return true;
+    }
+
+    if (!what) {
+      sessions.set(key, { step: 'where', data: {}, at: Date.now(), editJobId: job.id });
+      await say(
+        sock,
+        ctx.chatId,
+        `✏️ *Editing ${job.id}* — I will ask the same questions again and overwrite it.\n\n` +
+          'For a quick single change instead:\n' +
+          `• *.autopost edit ${job.id} when 21:30*\n` +
+          `• *.autopost edit ${job.id} repeat 5 every 2h*\n` +
+          `• *.autopost edit ${job.id} text <new text>*\n` +
+          `• *.autopost edit ${job.id} content* (send a new photo/video next)\n\n` +
+          'or send *.end autopost* to cancel.\n\n' + menuWhere(),
+        quoted
+      );
+      return true;
+    }
+
+    if (what === 'content') {
+      sessions.set(key, { step: 'content', data: {}, at: Date.now(), editJobId: job.id });
+      await say(
+        sock,
+        ctx.chatId,
+        `📝 Send the new content for *${job.id}* — text, photo, video, audio or sticker.\n_Send_ *.end autopost* _to cancel._`,
+        quoted
+      );
+      return true;
+    }
+
+    if (what === 'text') {
+      if (!value) {
+        await say(sock, ctx.chatId, `Send it like: *.autopost edit ${job.id} text Hello everyone*`, quoted);
+        return true;
+      }
+      if (job.content && job.content.file) {
+        try { fs.unlinkSync(job.content.file); } catch (e) {}
+      }
+      job.content = { kind: 'text', text: value };
+      save();
+      await say(sock, ctx.chatId, `✅ Content of *${job.id}* replaced with text.`, quoted);
+      return true;
+    }
+
+    if (what === 'when' || what === 'next') {
+      const when = parseWhen(value);
+      if (!when) {
+        await say(sock, ctx.chatId, '❌ I did not understand that time. Try *21:30*, *8:30pm*, *in 30* or *tomorrow 09:00*.', quoted);
+        return true;
+      }
+      job.nextAt = when.toISOString();
+      job.active = true;
+      job.paused = false;
+      save();
+      await say(sock, ctx.chatId, `✅ *${job.id}* will next run ${fmtDateTime(job.nextAt)}.`, quoted);
+      return true;
+    }
+
+    if (what === 'repeat') {
+      const rep = parseRepeat(value, job);
+      if (!rep) {
+        await say(sock, ctx.chatId, '❌ I did not understand that repeat. Try *1*, *7d*, *5 every 2h*, *3h*, *every 3h* or *endless*.', quoted);
+        return true;
+      }
+      job.intervalMs = rep.intervalMs || job.intervalMs || 86400000;
+      job.count = rep.endless ? null : rep.count;
+      job.endless = !!rep.endless;
+      job.sent = 0;
+      job.active = true;
+      job.paused = false;
+      save();
+      await say(
+        sock,
+        ctx.chatId,
+        `✅ *${job.id}* now repeats: ${job.endless ? `endless, every ${fmtInterval(job.intervalMs)}` : `${job.count} time(s), every ${fmtInterval(job.intervalMs)}`}.\nCounter reset to 0.`,
+        quoted
+      );
+      return true;
+    }
+
+    await say(sock, ctx.chatId, '❓ Unknown change. Use *content*, *text*, *when* or *repeat*.', quoted);
     return true;
   }
 
@@ -1258,7 +1521,7 @@ async function step(sock, message, ctx) {
  */
 async function handle(sock, message, ctx) {
   const text = (ctx.rawText || '').trim();
-  const looksLikeAutopost = /^\.autopost(\s+(list|jobs|stop|off|cancel|channels?|newsletters?|selftest|self-test|test-channel|undo|audience(?:\s+(?:contacts|groups|all))?))?\s*$/i.test(text);
+  const looksLikeAutopost = /^\.autopost\b/i.test(text);
   const isEnd = /^\.end\s*autopost$/i.test(text);
   const inSession = isActive(ctx.chatId, ctx.senderId);
 
