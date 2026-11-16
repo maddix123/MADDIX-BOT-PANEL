@@ -433,6 +433,77 @@ async function say(sock, chatId, text, quoted) {
   }
 }
 
+function menuRoot() {
+  return [
+    '🤖 *AUTOPOST*',
+    '',
+    '1️⃣ *Post* — schedule something new',
+    '2️⃣ *Manage jobs* — see, pause, edit or delete what is scheduled',
+    '',
+    'Reply with *1* or *2*.',
+    '',
+    '_Send_ *.end autopost* _to cancel._'
+  ].join('\n');
+}
+
+function jobsMenu(jobs, note = '') {
+  const lines = jobs.map(
+    (j, i) =>
+      `${i + 1}. ${j.paused ? '⏸' : '▶'} ${j.targets.map(targetLabel).join(' + ')}\n    ` +
+      `${j.paused ? 'paused' : 'next ' + fmtDateTime(j.nextAt)} · ` +
+      `${j.endless ? 'endless' : `${j.sent || 0}/${j.count} sent`} · ${j.content.kind} · ${j.id}`
+  );
+  return [
+    '📋 *YOUR AUTOPOST JOBS*',
+    '',
+    lines.join('\n'),
+    '',
+    'Reply with the *number* of the job you want to manage.',
+    note,
+    '',
+    '_Send_ *.end autopost* _to stop here._'
+  ]
+    .filter((l) => l !== '')
+    .join('\n');
+}
+
+function actionMenu(job) {
+  const state = job.paused ? '⏸ paused' : job.active ? '▶ running' : 'finished';
+  return [
+    `🆔 *${job.id}* — ${state}`,
+    `📍 ${job.targets.map(targetLabel).join(' + ')} · ${job.content.kind}`,
+    '',
+    'What do you want to do with it?',
+    '',
+    job.paused ? '1️⃣ *Resume* — start posting again' : '1️⃣ *Pause* — stop posting, keep it',
+    '2️⃣ *Edit* — change where / when / repeat / content',
+    '3️⃣ *Show* — full details',
+    '4️⃣ *Delete* — remove it for good',
+    '5️⃣ *Back* — pick another job',
+    '',
+    'Reply with *1*–*5*.',
+    '',
+    '_Send_ *.end autopost* _to stop here._'
+  ].join('\n');
+}
+
+function editMenu(job) {
+  return [
+    `✏️ *EDITING ${job.id}*`,
+    '',
+    '1️⃣ *Where* — pick the groups / channel / status again',
+    '2️⃣ *When* — change the next run time',
+    '3️⃣ *Repeat* — how often it repeats',
+    '4️⃣ *Content* — send a new photo / video / audio',
+    '5️⃣ *Text* — replace the caption text',
+    '6️⃣ *Back*',
+    '',
+    'Reply with *1*–*6*.',
+    '',
+    '_Send_ *.end autopost* _to stop here._'
+  ].join('\n');
+}
+
 function menuWhere() {
   return [
     '📮 *AUTOPOST* — step 1 of 4',
@@ -993,14 +1064,273 @@ async function step(sock, message, ctx) {
     return true;
   }
 
+  // Any explicit .autopost command wins over a half-finished menu/wizard.
+  if (/^\.autopost\s+\S/.test(text) && sessions.has(key)) {
+    sessions.delete(key);
+    session.step = 'none'; // the running flow must not swallow the command
+  }
+
+  // ------------------------------------------------------------ root menu
+  if (session && session.step === 'menu') {
+    const mine = state.jobs.filter((j) => j.chatId === ctx.chatId && (j.active || j.paused));
+    if (/^1$|^post$|^new$|^schedule$/i.test(text)) {
+      session.step = 'where';
+      session.data = {};
+      await say(sock, ctx.chatId, menuWhere(), quoted);
+      return true;
+    }
+    if (/^2$|^manage$|^jobs?$|^list$/i.test(text)) {
+      if (!mine.length) {
+        sessions.delete(key);
+        await say(sock, ctx.chatId, '📭 Nothing scheduled in this chat yet. Send *.autopost* → *1* to create one.', quoted);
+        return true;
+      }
+      session.step = 'jobs';
+      session.jobs = mine.map((j) => j.id);
+      await say(sock, ctx.chatId, jobsMenu(mine), quoted);
+      return true;
+    }
+    await say(sock, ctx.chatId, '❓ Reply *1* to post, or *2* to manage jobs.\n\n' + menuRoot(), quoted);
+    return true;
+  }
+
+  // -------------------------------------------------------- pick a job
+  if (session && session.step === 'jobs') {
+    if (/^(back|menu)$/i.test(text)) {
+      session.step = 'menu';
+      await say(sock, ctx.chatId, menuRoot(), quoted);
+      return true;
+    }
+    const mine = (session.jobs || [])
+      .map((id) => state.jobs.find((j) => j.id === id))
+      .filter(Boolean);
+    const n = parseInt((text.match(/^\s*(\d+)\s*$/) || [])[1], 10);
+    if (!Number.isFinite(n) || n < 1 || n > mine.length) {
+      await say(sock, ctx.chatId, `❓ Reply with a number between 1 and ${mine.length}.\n\n` + jobsMenu(mine), quoted);
+      return true;
+    }
+    session.jobId = mine[n - 1].id;
+    session.step = 'action';
+    await say(sock, ctx.chatId, actionMenu(mine[n - 1]), quoted);
+    return true;
+  }
+
+  // ---------------------------------------------------- what to do with it
+  if (session && session.step === 'action') {
+    const job = state.jobs.find((j) => j.id === session.jobId);
+    if (!job) {
+      sessions.delete(key);
+      await say(sock, ctx.chatId, '❓ That job no longer exists.', quoted);
+      return true;
+    }
+
+    if (/^(4|delete|remove)$/i.test(text)) {
+      if (job.content && job.content.file) {
+        try { fs.unlinkSync(job.content.file); } catch (e) {}
+      }
+      state.jobs.splice(state.jobs.indexOf(job), 1);
+      save();
+      sessions.delete(key);
+      await say(sock, ctx.chatId, `🗑️ Deleted *${job.id}*. Its saved media was removed too.`, quoted);
+      return true;
+    }
+
+    if (/^(1|pause|resume|start|stop)$/i.test(text)) {
+      if (job.paused) {
+        const now = Date.now();
+        job.active = true;
+        job.paused = false;
+        delete job.pausedAt;
+        if (!job.nextAt || new Date(job.nextAt).getTime() <= now) {
+          job.nextAt = new Date(now + (job.intervalMs || 86400000)).toISOString();
+        }
+        save();
+        await say(sock, ctx.chatId, `▶ *${job.id}* resumed — next run ${fmtDateTime(job.nextAt)}.`, quoted);
+      } else {
+        job.active = false;
+        job.paused = true;
+        job.pausedAt = new Date().toISOString();
+        save();
+        await say(sock, ctx.chatId, `⏸ *${job.id}* paused. Nothing will post until you resume it.`, quoted);
+      }
+      await say(sock, ctx.chatId, actionMenu(job), quoted);
+      return true;
+    }
+
+    if (/^(2|edit|change)$/i.test(text)) {
+      session.editJobId = job.id;
+      session.step = 'editmenu';
+      await say(sock, ctx.chatId, editMenu(job), quoted);
+      return true;
+    }
+
+    if (/^(3|show|info|details?)$/i.test(text)) {
+      const rep = job.endless
+        ? `endless, every ${fmtInterval(job.intervalMs)}`
+        : job.count === 1
+          ? 'once'
+          : `${job.count} times, every ${fmtInterval(job.intervalMs)}`;
+      await say(
+        sock,
+        ctx.chatId,
+        [
+          `🆔 *${job.id}* — ${job.paused ? 'paused' : job.active ? 'running' : 'finished'}`,
+          '',
+          `📍 Where: ${job.targets.map(targetLabel).join(' + ')}`,
+          `🕒 ${job.paused ? 'paused' : 'next ' + fmtDateTime(job.nextAt)}`,
+          `🔁 Repeat: ${rep}`,
+          `📝 Content: ${job.content.kind}${job.content.text ? ' — ' + job.content.text.slice(0, 60) : ''}`,
+          `📊 ${job.endless ? 'endless' : `${job.sent || 0}/${job.count} sent`}`,
+          job.lastResult ? `\nLast run: ${job.lastResult}` : '',
+          '',
+          actionMenu(job)
+        ].join('\n'),
+        quoted
+      );
+      return true;
+    }
+
+    if (/^(5|back)$/i.test(text)) {
+      const mine = state.jobs.filter((j) => j.chatId === ctx.chatId && (j.active || j.paused));
+      session.step = 'jobs';
+      session.jobs = mine.map((j) => j.id);
+      await say(sock, ctx.chatId, jobsMenu(mine), quoted);
+      return true;
+    }
+
+    await say(sock, ctx.chatId, '❓ Reply *1*–*5*.\n\n' + actionMenu(job), quoted);
+    return true;
+  }
+
+  // ------------------------------------------------------------ edit menu
+  if (session && session.step === 'editmenu') {
+    const job = state.jobs.find((j) => j.id === session.editJobId);
+    if (!job) {
+      sessions.delete(key);
+      await say(sock, ctx.chatId, '❓ That job no longer exists.', quoted);
+      return true;
+    }
+
+    if (/^(1|where|targets?)$/i.test(text)) {
+      session.editOnly = 'targets';
+      session.data = {};
+      session.step = 'where';
+      await say(sock, ctx.chatId, menuWhere(), quoted);
+      return true;
+    }
+    if (/^(2|when|time|next)$/i.test(text)) {
+      session.step = 'editwhen';
+      await say(sock, ctx.chatId, `🕒 When should *${job.id}* next run?\n\n• *21:30* or *8:30pm*\n• *in 30* or *in 2h*\n• *now*`, quoted);
+      return true;
+    }
+    if (/^(3|repeat|frequency)$/i.test(text)) {
+      session.step = 'editrepeat';
+      await say(
+        sock,
+        ctx.chatId,
+        `🔁 How should *${job.id}* repeat?\n\n• *1* once · *7d* daily for 7 days\n• *every 3h* · *5 every 2h* · *3d every 6h*`,
+        quoted
+      );
+      return true;
+    }
+    if (/^(4|content|media|photo|image|video)$/i.test(text)) {
+      session.step = 'content';
+      session.data = {};
+      await say(sock, ctx.chatId, `📝 Send the new content for *${job.id}* — text, photo, video, audio or sticker.`, quoted);
+      return true;
+    }
+    if (/^(5|text|caption)$/i.test(text)) {
+      session.step = 'edittext';
+      await say(sock, ctx.chatId, `📝 Send the new caption text for *${job.id}*.`, quoted);
+      return true;
+    }
+    if (/^(6|back)$/i.test(text)) {
+      session.step = 'action';
+      await say(sock, ctx.chatId, actionMenu(job), quoted);
+      return true;
+    }
+    await say(sock, ctx.chatId, '❓ Reply *1*–*6*.\n\n' + editMenu(job), quoted);
+    return true;
+  }
+
+  // --------------------------------------------------------- single edits
+  if (session && session.step === 'editwhen') {
+    const job = state.jobs.find((j) => j.id === session.editJobId);
+    const when = parseWhen(text);
+    if (!job) {
+      sessions.delete(key);
+      return true;
+    }
+    if (!when) {
+      await say(sock, ctx.chatId, '❌ I did not understand that time. Try *21:30*, *8:30pm*, *in 30* or *now*.', quoted);
+      return true;
+    }
+    job.nextAt = when.toISOString();
+    job.active = true;
+    job.paused = false;
+    save();
+    session.step = 'action';
+    await say(sock, ctx.chatId, `✅ *${job.id}* will next run ${fmtDateTime(job.nextAt)}.\n\n` + actionMenu(job), quoted);
+    return true;
+  }
+
+  if (session && session.step === 'editrepeat') {
+    const job = state.jobs.find((j) => j.id === session.editJobId);
+    const rep = parseRepeat(text);
+    if (!job) {
+      sessions.delete(key);
+      return true;
+    }
+    if (!rep) {
+      await say(sock, ctx.chatId, '❌ I did not understand that. Try *1*, *7d*, *every 3h*, *5 every 2h* or *3d every 6h*.', quoted);
+      return true;
+    }
+    job.intervalMs = rep.intervalMs || job.intervalMs || 86400000;
+    job.count = rep.endless ? null : rep.count;
+    job.endless = !!rep.endless;
+    job.sent = 0;
+    job.active = true;
+    job.paused = false;
+    save();
+    session.step = 'action';
+    await say(
+      sock,
+      ctx.chatId,
+      `✅ *${job.id}* now repeats ${job.endless ? `every ${fmtInterval(job.intervalMs)} (endless)` : `${job.count} time(s), every ${fmtInterval(job.intervalMs)}`}. Counter reset.\n\n` +
+        actionMenu(job),
+      quoted
+    );
+    return true;
+  }
+
+  if (session && session.step === 'edittext') {
+    const job = state.jobs.find((j) => j.id === session.editJobId);
+    if (!job) {
+      sessions.delete(key);
+      return true;
+    }
+    if (!text) {
+      await say(sock, ctx.chatId, '❓ Send the new text.', quoted);
+      return true;
+    }
+    if (job.content && job.content.file) {
+      try { fs.unlinkSync(job.content.file); } catch (e) {}
+    }
+    job.content = { kind: 'text', text };
+    save();
+    session.step = 'action';
+    await say(sock, ctx.chatId, `✅ Caption of *${job.id}* replaced.\n\n` + actionMenu(job), quoted);
+    return true;
+  }
+
   // ------------------------------------------------------------------ start
   if (/^\.autopost\s*$/i.test(text)) {
     if (sessions.has(key)) {
       await say(sock, ctx.chatId, '⚠️ You already have an autopost setup open — answer the question, or send *.end autopost* to cancel it.', quoted);
       return true;
     }
-    sessions.set(key, { step: 'where', data: {}, at: Date.now() });
-    await say(sock, ctx.chatId, menuWhere(), quoted);
+    sessions.set(key, { step: 'menu', data: {}, at: Date.now() });
+    await say(sock, ctx.chatId, menuRoot(), quoted);
     return true;
   }
 
@@ -1109,32 +1439,14 @@ async function step(sock, message, ctx) {
     return true;
   }
 
-  if (/^\.autopost\s+(list|jobs)$/i.test(text)) {
+  if (/^\.autopost\s+(list|jobs|manage)$/i.test(text)) {
     const mine = state.jobs.filter((j) => j.chatId === ctx.chatId && (j.active || j.paused));
     if (!mine.length) {
-      await say(sock, ctx.chatId, '📭 Nothing scheduled in this chat.', quoted);
+      await say(sock, ctx.chatId, '📭 Nothing scheduled in this chat. Send *.autopost* to create one.', quoted);
       return true;
     }
-    const lines = mine.map(
-      (j, i) =>
-        `${i + 1}. ${j.paused ? '⏸' : '▶'} ${j.targets.map(targetLabel).join(' + ')}\n    ` +
-        `${j.paused ? 'paused' : 'next ' + fmtDateTime(j.nextAt)} · ` +
-        `${j.endless ? 'endless' : `${j.sent || 0}/${j.count} sent`} · ${j.content.kind} · job ${j.id}` +
-        (j.lastResult && /NOT SENT|NOT DELIVERED|failed|skipped/i.test(j.lastResult)
-          ? `\n    ⚠️ last run: ${j.lastResult}`
-          : '')
-    );
-    await say(
-      sock,
-      ctx.chatId,
-      `📋 *Scheduled in this chat*\n\n${lines.join('\n')}\n\n` +
-        'Manage one with:\n' +
-        '• *.autopost pause <job>* / *.autopost resume <job>*\n' +
-        '• *.autopost delete <job>*\n' +
-        '• *.autopost edit <job>* — change where / when / repeat / content\n' +
-        '_Use the job id (AP...) or "all" for every job in this chat._',
-      quoted
-    );
+    sessions.set(key, { step: 'jobs', jobs: mine.map((j) => j.id), data: {}, at: Date.now() });
+    await say(sock, ctx.chatId, jobsMenu(mine), quoted);
     return true;
   }
 
@@ -1427,6 +1739,24 @@ async function step(sock, message, ctx) {
     if (!list.length) {
       // Only status was asked for — nothing to pick.
       session.data.targets = fixed;
+
+      // "edit → where" stops here instead of re-asking the whole wizard
+      if (session.editJobId && session.editOnly === 'targets') {
+        const job = state.jobs.find((j) => j.id === session.editJobId);
+        if (job) {
+          job.targets = fixed;
+          save();
+          sessions.delete(key);
+          await say(
+            sock,
+            ctx.chatId,
+            `✅ *${job.id}* now posts to *${job.targets.map(targetLabel).join(', ')}*. The schedule and content are unchanged.`,
+            quoted
+          );
+          return true;
+        }
+      }
+
       session.step = 'when';
       await say(sock, ctx.chatId, `✅ Where: *Status*${note}\n\n${menuWhen()}`, quoted);
       return true;
@@ -1554,6 +1884,24 @@ async function step(sock, message, ctx) {
     }
 
     session.data.targets = [...(session.data.fixed || []), ...chosen];
+
+    // "edit → where" only changes the destinations, not the rest of the job
+    if (session.editJobId && session.editOnly === 'targets') {
+      const job = state.jobs.find((j) => j.id === session.editJobId);
+      if (job) {
+        job.targets = session.data.targets;
+        save();
+        sessions.delete(key);
+        await say(
+          sock,
+          ctx.chatId,
+          `✅ *${job.id}* now posts to *${job.targets.map(targetLabel).join(', ')}*. The schedule and content are unchanged.`,
+          quoted
+        );
+        return true;
+      }
+    }
+
     session.step = 'when';
 
     const names = session.data.targets.map(targetLabel).join(', ');

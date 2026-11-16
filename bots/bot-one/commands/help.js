@@ -85,7 +85,8 @@ async function helpCommand(sock, chatId, message) {
 ║ ➤ .setmention <reply to msg>
 ║ ➤ .mention <on/off>
 ║ ➤ .autopost  (post to group / status / channel on a schedule)
-║ ➤ .autopost list  (shows job ids)
+║ ➤ .autopost  (menu: post / manage jobs)
+║ ➤ .autopost list  (pick a job by number, then action)
 ║ ➤ .autopost pause <id|all> | resume <id|all>
 ║ ➤ .autopost delete <id|all>
 ║ ➤ .autopost edit <id>  (where/when/repeat/content)
