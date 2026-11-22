@@ -1,89 +1,216 @@
-# 🤖 Maddix Portal v2
+<div align="center">
 
-**The easiest, most complete open-source WhatsApp Bot Hosting Panel** with domain support, automatic HTTPS, a beautifully styled mobile-responsive dashboard, and powerful admin features.
+# 🤖 Maddix Bot Panel
 
-![License](https://img.shields.io/badge/License-MIT-green)
-![Node.js](https://img.shields.io/badge/Node.js-v20.x-blue)
-![Mongoose](https://img.shields.io/badge/MongoDB-Mongoose-brightgreen)
-![Socket.io](https://img.shields.io/badge/Real--time-Socket.io-blueviolet)
+**Self-hosted WhatsApp bot hosting panel — sell bots, collect Mobile Money, deploy in one click.**
+
+![Node.js](https://img.shields.io/badge/Node.js-20.x-339933?logo=node.js&logoColor=white)
+![MongoDB](https://img.shields.io/badge/MongoDB-Mongoose-47A248?logo=mongodb&logoColor=white)
+![Express](https://img.shields.io/badge/Express-4.x-000000?logo=express&logoColor=white)
+![Baileys](https://img.shields.io/badge/WhatsApp-Baileys%207.0.0--rc14-25D366?logo=whatsapp&logoColor=white)
+![LivePay](https://img.shields.io/badge/Payments-LivePay%20MoMo-FFB000)
+![License](https://img.shields.io/badge/License-MIT-blue)
+
+</div>
 
 ---
 
-## 🚀 One-Line Installation (Recommended)
+A complete panel for running a WhatsApp bot business: customers register, pick a
+plan, pay with MTN or Airtel Mobile Money, and the panel pairs their number and
+runs their own bot process for the days they paid for. Admins get live process
+control, prices, packages, user management and a payment audit trail.
 
-Just copy and paste this **single command** on your Ubuntu server to configure, compile, and deploy the panel with automated SSL/HTTPS configuration:
+## ✨ What it does
+
+### 💳 Payments — Mobile Money that cannot be faked
+- **LivePay** collections (UGX, MTN + Airtel) from the customer's own number.
+- The webhook is HMAC-verified **and** re-checked against LivePay's
+  `transaction-status` before a bot is credited — a signed "success" that the
+  provider later refused deploys nothing.
+- A poller settles payments when webhooks cannot be delivered.
+- `POST /api/admin/payments/reconcile` audits every paid/pending payment against
+  the provider and reports (or fixes) mismatches.
+
+### 🗓️ Day bank — pay once, split or move the days
+- Buy 30 days and run **one bot for 30 days, or two bots for 15 each**.
+- Delete a bot and its **unused days return to the balance**; deploy a new bot
+  without paying again.
+- Fractions work: 7.5 days per bot is a valid split.
+
+### 🤖 Bot deployment
+- One isolated process per customer bot (`bots/<template>/instances/<ID>`), with
+  its own data directory and WhatsApp session.
+- Pair by code, live logs in the dashboard, restart / stop / delete from the panel.
+- Expiry enforcement, automatic resume after a panel restart, stale-process
+  cleanup, and a session guard so a reconnect never logs the user out.
+
+### 📅 `.autopost` — schedule anything, anywhere
+- Post to **groups, status or channels**, in any combination, on a schedule.
+- Wizard: *where → which ones → when → repeat → content*.
+- Destinations are listed **by name** — pick by number or just type `@Family`.
+- Repeat: once, `7d`, `every 3h`, `5 every 2h`, `3d every 6h`, endless.
+- Content: text, photo, video, audio, sticker — with caption.
+- Full management menu: pause / resume / edit / show / delete, per job.
+- **Delivery proof:** every channel/status post is confirmed with WhatsApp and the
+  real error code (e.g. `479`) is reported instead of a blind "ok".
+- Status audience control: address book only, or every number the bot knows.
+
+### 🎵 Media & downloads
+- `.song <title>` returns an MP3 **as a document named after the track**, with
+  zero-maintenance cookies (browser session reuse + POT provider) — no expired
+  cookie messages to keep re-pasting.
+
+### 🪄 Branding
+- Multi promo-link block on every reply and every caption, styled, editable from
+  the panel; channel CTA button on each reply.
+
+### 👑 Admin
+- Live bot monitoring, terminal log reader, stop/restart/delete any instance.
+- Editable prices and durations per bot type, custom rental packages.
+- Award **free bots** to any user, split balances, on/off bots for admins.
+- Payment reconciliation and user management.
+
+## 🏗️ Architecture
+
+```
+                    ┌──────────────────────────────┐
+   browser  ──────► │  frontend/ (static + socket)  │
+                    └──────────────┬───────────────┘
+                                   │ REST + socket.io
+                    ┌──────────────▼───────────────┐        ┌──────────────┐
+                    │  backend/ (Express + JWT)     │◄──────►│  MongoDB     │
+                    │  routes · services · pollers  │        │  maddix_...  │
+                    └───┬──────────────────────┬───┘        └──────────────┘
+                        │ spawn() per instance │ webhooks (HMAC)
+        ┌───────────────▼──────────────┐       │
+        │ bots/<template>/instances/<ID>│      ┌▼─────────────┐
+        │  node index.js  (Baileys)     │      │   LivePay    │
+        │  session · commands · data/   │      │  (MoMo UGX)  │
+        └───────────────────────────────┘      └──────────────┘
+```
+
+## 📁 Repository layout
+
+```
+backend/            Express API — models, routes, services (LivePay, day bank, deployer)
+frontend/           Panel UI (HTML/CSS/JS + socket.io)
+bots/bot-one/       Bot template #1 — commands, plugins, Baileys session logic
+bots/bot-two/       Bot template #2
+scripts/            Maintenance helpers (e.g. downloader health check)
+install.sh          One-shot installer for Ubuntu (Node, Mongo, pm2, TLS)
+```
+
+## 🚀 Requirements
+
+| Component | Version |
+|---|---|
+| Node.js | 20.x |
+| MongoDB | 6+ (7/8 fine) |
+| PM2 | 5+ |
+| ffmpeg | any recent (audio) |
+| yt-dlp + deno | only for `.song` downloads |
+| Optional | nginx + certbot for HTTPS |
+
+## ⚡ Quick start
 
 ```bash
-cd /tmp && rm -rf maddix-portal-v2 && git clone https://github.com/maddix123/MADDIX-BOT-PANEL.git maddix-portal-v2 && cd maddix-portal-v2 && sudo bash install.sh
+git clone https://github.com/maddix123/MADDIX-BOT-PANEL.git
+cd MADDIX-BOT-PANEL
+sudo bash install.sh          # installs Node, MongoDB, pm2, TLS config
 ```
 
----
+Manual install:
 
-## 🌟 Key Features
+```bash
+# 1. dependencies
+cd backend && npm ci && cd ..
+cd bots/bot-one && npm ci && cd ../..
 
-### 👑 Fully Loaded Admin Section (Newly Improved)
-* **Live Bot Monitoring:** Monitor all active and pending bot deployments on the system. View owner accounts (username/email), pairing codes, associated phone numbers, plan durations, and precise expiration dates.
-* **Direct Process Controls:** Run remote operations—**Stop**, **Restart**, and **Delete permanently**—for any user's bot instance.
-* **Terminal Log Reader:** Read live console logs of any bot instance directly from a modal on the admin interface, fully formatted with severity color codes.
-* **Set Bot Prices & Durations:** Dynamically update renting prices (in coins), default rental durations (in days), and active status (available to rent or not) for both bot configurations (`Maddix Bot One` & `Maddix Bot Two`).
-* **Manage Users:** View registered users, perform quick-coin addition (+50, +100), edit account details (username, email, coin balance, system role), enable/disable accounts, or safely delete accounts (which terminates and cleans up all of their bot instances).
-* **Create Custom Rental Packages:** Set up unique, duration-based billing plans (e.g., *VIP 7-Day Plan*, *Ultra 90-Day Package*) with custom pricing structures.
+# 2. configuration (never commit this file)
+cp .env.example .env
+$EDITOR .env          # Mongo URI, JWT secret, LivePay keys, owner number
 
-### 👥 Client-Facing Dashboard
-* **Synchronized Admin Packages:** Custom packages created by the admin instantly render on the user's dashboard inside the **"Special Rental Packages"** section!
-* **Interactive Deploy Modal:** When deploying a bot, users can select either the default plan or pick any of the custom rental packages created by the admin.
-* **Billing System:** The system automatically charges the user the package price and schedules the bot instance with the exact package duration and expiration.
-* **Real-time Synchronization:** Connection statuses, pairing codes, and event outputs sync instantly over Socket.io connections.
-
-### 📱 Fully Mobile-Responsive
-* Handcrafted with modern CSS3 using flexible flexboxes, responsive CSS grids, and viewport adjustments. Both the Client Dashboard and Admin Section scale beautifully on any smartphone, tablet, or desktop screen.
-
----
-
-## 🛠️ System Stack
-
-* **Frontend:** Clean, dependency-free HTML5, CSS3, and JavaScript (ES6) for fast page loading. Includes inline styles and media queries for mobile-friendliness.
-* **Backend:** Node.js, Express.js (REST API, authentication middleware, rate limiting).
-* **Database:** MongoDB & Mongoose (Users, Bot Configurations, Bot Instances, and Packages).
-* **Real-time:** Socket.io (Bi-directional terminal logs, status updates, pairing code delivery).
-* **Process Manager:** PM2 (Keeps backend panel and WhatsApp bots running infinitely in background, auto-restarting on errors).
-
----
-
-## 📂 Project Structure
-
-```
-├── backend/
-│   ├── middleware/      # Authentication & route guards (User & Admin)
-│   ├── models/          # Mongoose models (User, Bot, BotInstance, Package, BotPricing)
-│   ├── routes/          # API route definitions (auth, user, bot, admin, panel integrations)
-│   ├── services/        # Bot spawning services, Socket.io, and Process managers
-│   ├── utils/           # Database seeding (Auto-seeding admins and cleaning old bots)
-│   └── server.js        # Entrypoint for Express and database connections
-├── bots/
-│   ├── bot-one/         # Maddix Bot One source code
-│   └── bot-two/         # Maddix Bot Two source code
-├── frontend/
-│   ├── css/             # Stylesheet rules (responsive variables and overlays)
-│   ├── js/              # Client-side scripts (auth, dashboard, admin handlers)
-│   ├── index.html       # Landing / Authentication portal
-│   ├── dashboard.html   # User dashboard
-│   └── admin.html       # Admin control center
-└── install.sh           # Interactive server setup installer
+# 3. run
+pm2 start ecosystem.config.cjs
+pm2 save
 ```
 
----
+Panel: `http://<server>:4000` · first admin is created by `install.sh` (change the
+password immediately).
 
-## ⚙️ Administrative Configuration
+## 🔧 Environment variables
 
-To access your admin panel, navigate to `/admin` on your deployed portal domain. 
+| Variable | Purpose |
+|---|---|
+| `PORT` | API port (default `4000`) |
+| `MONGODB_URI` | Mongo connection string (`maddix_portal_v2` database) |
+| `JWT_SECRET` | token signing key — long and random |
+| `LIVEPAY_API_KEY` | LivePay API token |
+| `LIVEPAY_ACCOUNT_NUMBER` | LivePay collection account |
+| `LIVEPAY_WEBHOOK_SECRET` | HMAC secret for `x-webhook-signature` |
+| `LIVEPAY_TTL_MINUTES` | how long an unpaid request stays pending |
+| `PUBLIC_URL` | public base URL used to sign webhook callbacks |
+| `OWNER_NUMBER` | bot owner's WhatsApp number (owner-only commands) |
+| `BRAND_OWNER_NUMBER` | number shown in branding/CTA text |
+| `CHANNEL_JID` | WhatsApp channel used by the CTA button |
 
-### Default Admin Login (Change immediately after installation):
-* **Email:** `admin@example.com`
-* **Password:** `MaddixAdmin123!`
+`.env` is git-ignored. `bots/*/data/`, `bots/*/instances/` and any
+`baileys_store.json` are ignored too — session material never leaves the server.
 
----
+## 💬 Bot commands (owner)
 
-## 🤝 Support and Development
+| Command | What it does |
+|---|---|
+| `.autopost` | menu: post something new, or manage existing jobs |
+| `.autopost list` | jobs with ids; pick one by number to act on it |
+| `.autopost pause/resume <id\|all>` | stop or restart posting, keep the job |
+| `.autopost edit <id>` | where / when / repeat / content / text |
+| `.autopost delete <id\|all>` | remove the job and its saved media |
+| `.autopost channels` | every channel + your role there |
+| `.autopost audience` | status recipients: contacts or everyone known |
+| `.autopost selftest` · `undo` | throwaway channel test / delete the last post |
+| `.end autopost` | cancel any step of the wizard |
+| `.song <title>` | MP3 delivered as a document named after the track |
+| `.menu` / `.help` | command list |
 
-For feature requests, bug reporting, or code contributions, please open an issue or pull request on this repository. Created with ❤️ by **maddix123**.
+## 🌐 API overview
+
+| Group | Base | Notes |
+|---|---|---|
+| Auth | `/api/auth` | register, login, reset |
+| User | `/api/user` | dashboard, balance, profile |
+| Bots | `/api/bot` | deploy, list, restart, stop, delete, `from-days` |
+| Payments | `/api/payments` | `initiate`, status, history |
+| Webhooks | `/api/webhooks/livepay` | HMAC-signed, no auth |
+| Admin | `/api/admin` | bots, users, prices, packages, logs, `payments/reconcile` |
+
+## 🩺 Operations
+
+```bash
+pm2 logs maddix-portal-v2            # panel logs
+pm2 restart maddix-portal-v2         # deploy a change
+curl -X POST -H "Authorization: Bearer <admin-token>" \
+  http://127.0.0.1:4000/api/admin/payments/reconcile   # audit vs LivePay
+mongodump --db maddix_portal_v2 --out /root/backups/$(date +%F)
+```
+
+Autopost state lives in `bots/<template>/instances/<ID>/data/autopost.json`
+(+ `autopost-media/`). Payment state is in Mongo. Bot sessions are in
+`bots/*/instances/<ID>/auth/`. **Back up Mongo and the instance directories.**
+
+## 🔐 Security notes
+
+- Never commit `.env`, keys or session folders — `.gitignore` blocks them.
+- Put the panel behind HTTPS; keep the admin password strong and unique.
+- LivePay webhooks are HMAC-verified **and** re-confirmed with the provider before
+  any credit.
+- Commands that can post to channels or read download media are **owner-only**.
+- Revoke any token you paste into a chat after use.
+
+## 📄 License
+
+MIT — see [LICENSE](LICENSE). WhatsApp automation relies on
+[Baileys](https://github.com/WhiskeySockets/Baileys); use it within WhatsApp's
+terms.
+
+<div align="center"><sub>Built with Node.js, MongoDB and a lot of patience for WhatsApp.</sub></div>
