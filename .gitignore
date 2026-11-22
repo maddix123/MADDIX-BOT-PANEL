@@ -1,3 +1,32 @@
+# dependencies
+node_modules/
 
-# bot runtime instances (per-tenant copies, sessions, creds — never commit)
+# secrets — never commit these (they live on the server only)
+.env
+.env.*
+!.env.example
+!sample.env
+credentials/
+*.pem
+*.key
+id_ed25519*
+*.p12
+
+# WhatsApp session material / runtime state
 bots/*/instances/
+bots/*/data/
+bots/*/baileys_store.json
+bots/*/auth/
+bots/*/sessions/
+*.session
+
+# build artefacts / archives
+*.zip
+dist/
+build/
+coverage/
+
+# logs
+*.log
+logs/
+npm-debug.log*
