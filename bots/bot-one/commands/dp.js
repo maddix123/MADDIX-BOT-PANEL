@@ -108,10 +108,16 @@ async function say(sock, chatId, text, quoted) {
 }
 
 function fmtInterval(ms) {
+  const mins = ms / 60000;
+  if (mins < 60) return `${round(mins)} minute${round(mins) === 1 ? '' : 's'}`;
   const hours = ms / 3600000;
-  if (Number.isInteger(hours) && hours < 48) return `${hours} hour${hours === 1 ? '' : 's'}`;
+  if (hours < 48) return `${round(hours)} hour${round(hours) === 1 ? '' : 's'}`;
   const days = ms / 86400000;
-  return `${days} day${days === 1 ? '' : 's'}`;
+  return `${round(days)} day${round(days) === 1 ? '' : 's'}`;
+}
+
+function round(n) {
+  return Math.round(n * 100) / 100;
 }
 
 function fmtWhen(iso) {
@@ -178,7 +184,7 @@ function mainMenu() {
     '',
     '1️⃣ *Add a DP* — send a photo, I save it',
     '2️⃣ *Change now* — pick one and set it',
-    '3️⃣ *Auto-rotate* — change automatically every N hours',
+    '3️⃣ *Auto-rotate* — I ask you how often (mins / hrs / days)',
     count ? '4️⃣ *Manage DPs* — list, rename, delete, set current' : '',
     '5️⃣ *Remove my DP* — clear the picture',
     '0️⃣ *Close*',
@@ -191,19 +197,24 @@ function mainMenu() {
     .join('\n');
 }
 
-function autoMenu() {
+function autoPrompt() {
+  const now = state.auto.enabled
+    ? `Right now: *on, every ${fmtInterval(state.auto.intervalMs)}* (next ${fmtWhen(state.auto.nextAt)})`
+    : 'Right now: *off*';
   return [
-    '🔁 *AUTO-ROTATE*',
+    '🔁 *HOW OFTEN SHOULD I ROTATE?*',
     '',
-    `Right now: *${state.auto.enabled ? 'on, every ' + fmtInterval(state.auto.intervalMs) : 'off'}*`,
+    now,
     '',
-    '1️⃣ Every 6 hours',
-    '2️⃣ Every 12 hours',
-    '3️⃣ Every 24 hours',
-    '4️⃣ *Off*',
+    'Type the interval yourself — minutes, hours or days:',
+    '  • *30m* → every 30 minutes',
+    '  • *6h* → every 6 hours',
+    '  • *2d* → every 2 days',
+    '  • *1.5h*, *90m*, *3d* — decimals work too',
     '',
-    `I rotate in order through the ${state.pics.length} saved picture${state.pics.length === 1 ? '' : 's'}.`,
-    'Reply with a number.'
+    'Type *off* to stop rotating.',
+    '',
+    '_Minimum 1 minute, maximum 30 days. Send_ *.end dp* _to close._'
   ].join('\n');
 }
 
@@ -409,7 +420,7 @@ async function step(sock, message, ctx) {
       const ms = parseInterval(arg);
       if (!ms) {
         sessions.set(key, { step: 'auto', at: Date.now() });
-        await say(sock, ctx.chatId, autoMenu(), quoted);
+        await say(sock, ctx.chatId, autoPrompt(), quoted);
         return true;
       }
       enableAuto(ms);
@@ -441,8 +452,12 @@ async function step(sock, message, ctx) {
         );
         return true;
       case '3':
+        if (!state.pics.length) {
+          await say(sock, ctx.chatId, '📭 Add a picture first: *.dp add*.', quoted);
+          return true;
+        }
         session.step = 'auto';
-        await say(sock, ctx.chatId, autoMenu(), quoted);
+        await say(sock, ctx.chatId, autoPrompt(), quoted);
         return true;
       case '4':
         if (!state.pics.length) {
@@ -594,8 +609,7 @@ async function step(sock, message, ctx) {
 
   // ------------------------------------------------------------ auto-rotate
   if (session.step === 'auto') {
-    const choice = text.replace(/[^0-9]/g, '');
-    if (choice === '4' || /^off$/i.test(text)) {
+    if (/^(off|stop|never|none|no)$/i.test(text)) {
       state.auto.enabled = false;
       state.auto.nextAt = null;
       save();
@@ -603,9 +617,9 @@ async function step(sock, message, ctx) {
       await say(sock, ctx.chatId, '⏹ Auto-rotate off.\n\n' + mainMenu(), quoted);
       return true;
     }
-    const ms = { 1: 6, 2: 12, 3: 24 }[choice] ? { 1: 6, 2: 12, 3: 24 }[choice] * 3600000 : parseInterval(text);
+    const ms = parseInterval(text);
     if (!ms) {
-      await say(sock, ctx.chatId, '❓ Reply 1, 2, 3 or 4.\n\n' + autoMenu(), quoted);
+      await say(sock, ctx.chatId, '❓ I did not catch that.\n\n' + autoPrompt(), quoted);
       return true;
     }
     if (!state.pics.length) {
@@ -618,7 +632,7 @@ async function step(sock, message, ctx) {
     await say(
       sock,
       ctx.chatId,
-      `🔁 Auto-rotate on — new picture every ${fmtInterval(ms)}.\nNext change: ${fmtWhen(state.auto.nextAt)}.\n\n` + mainMenu(),
+      `🔁 Auto-rotate on — new picture every *${fmtInterval(ms)}*.\nNext change: ${fmtWhen(state.auto.nextAt)}.\n\n` + mainMenu(),
       quoted
     );
     return true;
@@ -630,7 +644,8 @@ async function step(sock, message, ctx) {
 function parseInterval(text) {
   const raw = String(text || '').trim().toLowerCase();
   if (!raw) return null;
-  const m = /^(\d+(?:\.\d+)?)\s*(h|hr|hrs|hour|hours|d|day|days|m|min|minutes)?$/.exec(raw);
+  const cleaned = raw.replace(/^every\s+/, '');
+  const m = /^(\d+(?:\.\d+)?)\s*(h|hr|hrs|hour|hours|d|day|days|m|min|mins|minute|minutes)?$/.exec(cleaned);
   if (!m) return null;
   const n = parseFloat(m[1]);
   const unit = m[2] || 'h';
@@ -638,7 +653,7 @@ function parseInterval(text) {
     ? n * 3600000
     : /^(d|day|days)$/.test(unit)
       ? n * 86400000
-      : n * 60000;
+      : n * 60000; // minutes
   if (ms < 60 * 1000 || ms > 30 * 86400000) return null;
   return Math.round(ms);
 }
