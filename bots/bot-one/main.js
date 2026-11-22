@@ -36,9 +36,11 @@ const axios = require('axios');
 const ffmpeg = require('fluent-ffmpeg');
 const { isSudo } = require('./lib/index');
 const autopost = require('./commands/autopost');
+const dp = require('./commands/dp');
 // One scheduler per bot process; index.js keeps global.maddixSock pointing at
 // the live socket (it changes on every reconnect).
 autopost.startScheduler(() => global.maddixSock);
+dp.startScheduler(() => global.maddixSock);
 const isOwnerOrSudo = require('./lib/isOwner');
 const { autotypingCommand, isAutotypingEnabled, handleAutotypingForMessage, handleAutotypingForCommand, showTypingAfterCommand } = require('./commands/autotyping');
 const { autoreadCommand, isAutoreadEnabled, handleAutoread } = require('./commands/autoread');
@@ -257,6 +259,26 @@ async function handleMessages(sock, messageUpdate, printLog) {
                 });
             }
             return;
+        }
+
+        // ------------------------------------------------------------------
+        // .dp — profile picture library + auto-rotate. Also answers in digits,
+        // so it has to run before the tic-tac-toe move handler.
+        // ------------------------------------------------------------------
+        {
+            try {
+                const handled = await dp.handle(sock, message, {
+                    chatId,
+                    senderId,
+                    rawText,
+                    userMessage,
+                    isGroup,
+                    isOwner: isOwnerOrSudoCheck
+                });
+                if (handled) return;
+            } catch (err) {
+                console.error('[dp] handler error:', err.message);
+            }
         }
 
         // ------------------------------------------------------------------
