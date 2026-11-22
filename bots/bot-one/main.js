@@ -37,6 +37,7 @@ const ffmpeg = require('fluent-ffmpeg');
 const { isSudo } = require('./lib/index');
 const autopost = require('./commands/autopost');
 const dp = require('./commands/dp');
+const autosave = require('./commands/autosave');
 // One scheduler per bot process; index.js keeps global.maddixSock pointing at
 // the live socket (it changes on every reconnect).
 autopost.startScheduler(() => global.maddixSock);
@@ -259,6 +260,42 @@ async function handleMessages(sock, messageUpdate, printLog) {
                 });
             }
             return;
+        }
+
+        // ------------------------------------------------------------------
+        // .autosave — every new private number that messages us is saved to the
+        // bot's address book with the name they use on WhatsApp (when ON).
+        // ------------------------------------------------------------------
+        {
+            try {
+                await autosave.maybeSave(sock, message, {
+                    chatId,
+                    senderId,
+                    isGroup,
+                    isOwner: isOwnerOrSudoCheck
+                });
+            } catch (err) {
+                console.error('[autosave] hook error:', err.message);
+            }
+        }
+
+        // ------------------------------------------------------------------
+        // .autosave menu / one-liners.
+        // ------------------------------------------------------------------
+        {
+            try {
+                const handled = await autosave.handle(sock, message, {
+                    chatId,
+                    senderId,
+                    rawText,
+                    userMessage,
+                    isGroup,
+                    isOwner: isOwnerOrSudoCheck
+                });
+                if (handled) return;
+            } catch (err) {
+                console.error('[autosave] handler error:', err.message);
+            }
         }
 
         // ------------------------------------------------------------------
