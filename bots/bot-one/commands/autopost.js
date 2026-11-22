@@ -413,7 +413,7 @@ function listMenu(session) {
     totalPages > 1 ? `_Page ${page + 1} of ${totalPages} — send *more* for the next page._` : '',
     'Reply with the number(s) — *1*, *3*, *1,4*, *2-5*, *all* — or just *mention the name*:',
     '   • *Family* or *@Family* — matches a group or channel by name',
-    '   • *@Family, Mods99* — several at once',
+    '   • *@Family, @Team* — several at once',
     '   • *here* — the group you are sending this from',
     '',
     '_Send_ *.end autopost* _to cancel._'

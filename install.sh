@@ -20,6 +20,12 @@ DOMAIN=${USER_DOMAIN:-$DEFAULT_DOMAIN}
 
 echo "Using domain: $DOMAIN"
 
+read -p "Admin email (default: admin@example.com): " ADMIN_EMAIL_IN
+ADMIN_EMAIL=${ADMIN_EMAIL_IN:-admin@example.com}
+
+read -p "Your WhatsApp number, digits only, e.g. 256700000000: " OWNER_NUMBER
+OWNER_NUMBER=${OWNER_NUMBER:-256700000000}
+
 apt-get update -y
 
 # Install Node.js
@@ -65,14 +71,14 @@ PORT=$PORT
 CLIENT_URL=https://$DOMAIN
 MONGODB_URI=mongodb://localhost:27017/maddix_portal_v2
 JWT_SECRET=$(openssl rand -hex 32)
-ADMIN_EMAIL=admin@example.com
+ADMIN_EMAIL=$ADMIN_EMAIL
 ADMIN_PASSWORD=$ADMIN_PASSWORD
 PANEL_URL=https://$DOMAIN
-WHATSAPP_GROUP_LINK=https://chat.whatsapp.com/YOUR_GROUP_CODE
+WHATSAPP_GROUP_LINK=
 WHATSAPP_CHANNEL_LINK=https://whatsapp.com/channel/YOUR_CHANNEL_ID
 DEFAULT_BOT_COST=5
 MAX_BOTS_PER_USER=10
-OWNER_NUMBER=256700000000
+OWNER_NUMBER=$OWNER_NUMBER
 DOMAIN=$DOMAIN
 EOF
 
@@ -124,7 +130,7 @@ echo ""
 echo "🌐 Access your panel at: https://$DOMAIN"
 echo ""
 echo "Admin Login:"
-echo "   Email:    admin@example.com"
+echo "   Email:    $ADMIN_EMAIL"
 echo "   Password: $ADMIN_PASSWORD"
 echo ""
 echo "   (Save this now — it is also stored in $PANEL_DIR/.env)"

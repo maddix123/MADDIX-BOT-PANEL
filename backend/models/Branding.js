@@ -13,7 +13,7 @@ const brandingSchema = new mongoose.Schema({
   // Bot identity
   botName: { type: String, default: 'Maddix Bot', trim: true },
   botOwner: { type: String, default: 'maddix pro', trim: true },
-  ownerNumber: { type: String, default: '256700000000', trim: true },
+  ownerNumber: { type: String, default: '', trim: true },
   packname: { type: String, default: 'Maddix Bot', trim: true },
   author: { type: String, default: 'maddix pro', trim: true },
 
@@ -67,7 +67,7 @@ const brandingSchema = new mongoose.Schema({
   },
   groupLink: {
     type: String,
-    default: 'https://chat.whatsapp.com/YOUR_GROUP_CODE',
+    default: '',
     trim: true
   },
 

@@ -4,7 +4,7 @@ const config = {
     // Bot Identity
     botName: process.env.BOT_NAME || 'Maddix Bot',
     botOwner: process.env.BOT_OWNER || 'maddix pro',
-    ownerNumber: process.env.OWNER_NUMBER || '256700000000',
+    ownerNumber: process.env.OWNER_NUMBER || '',
     author: process.env.AUTHOR || 'maddix pro',
     packname: process.env.PACKNAME || 'Maddix Bot',
     description: process.env.DESCRIPTION || 'High performance multi-device WhatsApp bot',
@@ -18,9 +18,9 @@ const config = {
     promoLabel: process.env.PROMO_LABEL || 'YouTube',
     promoUrl: process.env.PROMO_URL || '',
     channelLink: process.env.CHANNEL_LINK || 'https://whatsapp.com/channel/YOUR_CHANNEL_ID',
-    groupLink: process.env.GROUP_LINK || 'https://chat.whatsapp.com/YOUR_GROUP_CODE',
+    groupLink: process.env.GROUP_LINK || '',
     // Brand owner (display); ownerNumber above stays the functional owner
-    brandOwnerNumber: process.env.BRAND_OWNER_NUMBER || '256700000000',
+    brandOwnerNumber: process.env.BRAND_OWNER_NUMBER || '',
     updateZipUrl: process.env.UPDATE_URL || 'https://github.com/maddix123/MADDIX-BOT-PANEL/archive/refs/heads/main.zip',
     ytChannel: process.env.YT_CHANNEL || 'maddix pro',
     // Session

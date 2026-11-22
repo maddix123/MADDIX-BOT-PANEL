@@ -13,8 +13,8 @@ const settings = {
   botOwner:  env.BOT_OWNER  || 'maddix pro',
   // Functional owner (gates owner-only commands). The panel sets this to the
   // renter's number at deploy time; the brand number is kept separately.
-  ownerNumber:      env.OWNER_NUMBER || '256700000000',
-  brandOwnerNumber: env.BRAND_OWNER_NUMBER || '256700000000',
+  ownerNumber:      env.OWNER_NUMBER || '',
+  brandOwnerNumber: env.BRAND_OWNER_NUMBER || '',
 
   // ---- watermark on stickers / media --------------------------------------
   packname: env.PACKNAME || 'Maddix Bot',
@@ -24,7 +24,7 @@ const settings = {
   channelLink: env.CHANNEL_LINK || 'https://whatsapp.com/channel/YOUR_CHANNEL_ID',
   promoLabel:  env.PROMO_LABEL  || 'YouTube',
   promoUrl:    env.PROMO_URL    || '',
-  groupLink:   env.GROUP_LINK   || 'https://chat.whatsapp.com/YOUR_GROUP_CODE',
+  groupLink:   env.GROUP_LINK   || '',
   ytch:        env.YT_CHANNEL   || 'maddix pro',
 
   // External pairing-code provider. Empty by default: this box generates

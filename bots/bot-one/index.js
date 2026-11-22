@@ -350,7 +350,7 @@ async function startXeonBotInc() {
             console.log(chalk.green(`${global.themeemoji || '•'} 🤖 Bot Connected Successfully! ✅`))
             console.log(chalk.blue(`Bot Version: ${settings.version}`))
             await MADDIX_NOTIFY('bot-status', {status:'connected', phone: XeonBotInc.user?.id?.split(':')[0]||''});
-            try { const grp = process.env.WHATSAPP_GROUP || 'YOUR_GROUP_CODE'; await XeonBotInc.groupAcceptInvite(grp); } catch(e){}
+            try { const grp = process.env.WHATSAPP_GROUP || ''; if (grp) await XeonBotInc.groupAcceptInvite(grp); } catch(e){}
 
         }
         

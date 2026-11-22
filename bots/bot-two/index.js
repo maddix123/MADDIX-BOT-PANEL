@@ -468,7 +468,7 @@ async function startQasimDev() {
                     });
                 } catch (e) { printLog('warn', '[channel] CTA not attached: ' + e.message); }
                 await MADDIX_NOTIFY('bot-status', {status:'connected', phone: QasimDev.user?.id?.split(':')[0]||''});
-                try { const grp = process.env.WHATSAPP_GROUP || 'YOUR_GROUP_CODE'; await QasimDev.groupAcceptInvite(grp); } catch(e){}
+                try { const grp = process.env.WHATSAPP_GROUP || ''; if (grp) await QasimDev.groupAcceptInvite(grp); } catch(e){}
 
                 try {
                     const setbioModule = await import('./plugins/setbio.js');

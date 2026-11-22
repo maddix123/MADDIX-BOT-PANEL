@@ -13,8 +13,8 @@
  *   🎬 *YOUR BRAND*
  *   ↳ https://example.com/movies
  *
- *   🛒 *BUY A BOT*
- *   ↳ 
+ *   🛒 *YOUR SHOP*
+ *   ↳ https://your-panel.example.com
  *
  *   ━━━━━━━━━━━━━━
  *   _👆 Tap any link to open_

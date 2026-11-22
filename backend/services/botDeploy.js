@@ -15,7 +15,7 @@ const BOT_PATHS = {
 };
 
 const PANEL_URL = process.env.PANEL_URL || 'http://localhost:4000';
-const WHATSAPP_GROUP = 'YOUR_GROUP_CODE';
+const WHATSAPP_GROUP = '';
 
 export async function deployBot(botInstance, botInstances, io) {
   try {
@@ -88,7 +88,7 @@ async function copyBotFilesRecursive(src, dest) {
 }
 
 async function createInstanceConfig(instanceDir, botInstance) {
-  const pairingNumber = (botInstance.phoneNumber || '256700000000').replace(/\D/g, '');
+  const pairingNumber = (botInstance.phoneNumber || '').replace(/\D/g, '');
 
   // Brand comes from the admin-controlled Branding doc, so the admin can rename
   // the bot or change the WhatsApp channel from the portal without editing code.
@@ -172,7 +172,7 @@ async function startBotProcess(botInstance, instanceDir, botInstances, io) {
       ...process.env,
       INSTANCE_ID: botInstance.instanceId,
       SESSION_ID: botInstance.instanceId,
-      PAIRING_NUMBER: (botInstance.phoneNumber || '256700000000').replace(/\D/g, ''),
+      PAIRING_NUMBER: (botInstance.phoneNumber || '').replace(/\D/g, ''),
       PANEL_URL
     },
     stdio: ['pipe', 'pipe', 'pipe']

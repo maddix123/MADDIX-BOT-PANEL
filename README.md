@@ -138,6 +138,15 @@ pm2 save
 Panel: `http://<server>:4000` · first admin is created by `install.sh` (change the
 password immediately).
 
+## 🛠️ Configure your own instance
+
+Nothing of the original owner's account ships here — no LivePay account number,
+API key, webhook secret or MoMo details, and every phone number, channel link and
+promo URL is a placeholder. See **[CONFIGURATION.md](CONFIGURATION.md)** for the
+complete walkthrough: LivePay keys + webhook + IP whitelist, prices and packages,
+owner number, branding and promo links, bot templates, HTTPS and a go-live
+checklist.
+
 ## 🔧 Environment variables
 
 | Variable | Purpose |
