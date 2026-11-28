@@ -378,7 +378,7 @@ async function resaveAll(sock, chatId, quoted) {
 async function testNumber(sock, chatId, quoted, raw) {
   const digits = String(raw || '').replace(/\D/g, '');
   if (!digits || digits.length < 7) {
-    await say(sock, chatId, 'Send it like *.autosave test 256752972945*', quoted);
+    await say(sock, chatId, 'Send it like *.autosave test 256700000000*', quoted);
     return;
   }
   const pn = digits.endsWith('@s.whatsapp.net') ? digits : `${digits}@s.whatsapp.net`;
