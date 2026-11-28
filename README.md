@@ -22,6 +22,14 @@ control, prices, packages, user management and a payment audit trail.
 
 ## ✨ What it does
 
+### 🌐 No domain needed
+- Runs out of the box at `http://SERVER-IP:4000` — no DNS, no certificate, no
+  reverse proxy.
+- CORS accepts bare IP / `localhost` origins and anything matching the incoming
+  `Host` header, so adding Apache, nginx or Cloudflare later cannot break the
+  plain IP:PORT URL.
+- `install.sh` skips nginx and certbot entirely when you leave the domain blank.
+
 ### 💳 Payments — Mobile Money that cannot be faked
 - **LivePay** collections (UGX, MTN + Airtel) from the customer's own number.
 - The webhook is HMAC-verified **and** re-checked against LivePay's
@@ -109,14 +117,18 @@ install.sh          One-shot installer for Ubuntu (Node, Mongo, pm2, TLS)
 | PM2 | 5+ |
 | ffmpeg | any recent (audio) |
 | yt-dlp + deno | only for `.song` downloads |
-| Optional | nginx + certbot for HTTPS |
+| Optional | nginx + certbot — only if you want a domain and HTTPS |
 
 ## ⚡ Quick start
+
+**No domain required.** The panel serves itself at `http://<server-ip>:4000` —
+HTTPS and a hostname are optional extras, not prerequisites.
 
 ```bash
 git clone https://github.com/maddix123/MADDIX-BOT-PANEL.git
 cd MADDIX-BOT-PANEL
-sudo bash install.sh          # installs Node, MongoDB, pm2, TLS config
+sudo bash install.sh          # installs Node, MongoDB, pm2
+                              # press Enter at the domain prompt to skip TLS
 ```
 
 Manual install:
@@ -135,8 +147,13 @@ pm2 start ecosystem.config.cjs
 pm2 save
 ```
 
-Panel: `http://<server>:4000` · first admin is created by `install.sh` (change the
-password immediately).
+Panel: **`http://<server-ip>:4000`** · first admin is created by `install.sh`
+(change the password immediately). No domain, DNS record or certificate is
+needed for that — open the IP and port from any browser.
+
+If you *do* point a domain at it later, keep the IP working by listing both in
+`CLIENT_URL`, or just leave `CLIENT_URL` empty (the default) and the panel
+accepts every origin — including `http://IP:4000`.
 
 ## 🛠️ Configure your own instance
 
@@ -158,7 +175,8 @@ checklist.
 | `LIVEPAY_ACCOUNT_NUMBER` | LivePay collection account |
 | `LIVEPAY_WEBHOOK_SECRET` | HMAC secret for `x-webhook-signature` |
 | `LIVEPAY_TTL_MINUTES` | how long an unpaid request stays pending |
-| `PUBLIC_URL` | public base URL used to sign webhook callbacks |
+| `PUBLIC_URL` | how the panel reaches itself, e.g. `http://1.2.3.4:4000` (webhooks) |
+| `CLIENT_URL` | optional comma separated origin allowlist; **empty = allow all**, which is what IP-only installs need |
 | `OWNER_NUMBER` | bot owner's WhatsApp number (owner-only commands) |
 | `BRAND_OWNER_NUMBER` | number shown in branding/CTA text |
 | `CHANNEL_JID` | WhatsApp channel used by the CTA button |

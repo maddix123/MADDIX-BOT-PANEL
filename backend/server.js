@@ -53,10 +53,59 @@ const ALLOWED_ORIGINS = (process.env.CLIENT_URL || '')
   .map((o) => o.trim())
   .filter(Boolean);
 
+// ---------------------------------------------------------------------------
+// A domain is OPTIONAL. The panel is meant to be usable the moment it starts,
+// at http://SERVER-IP:4000, with nothing else configured. Besides the explicit
+// CLIENT_URL allowlist we therefore also accept:
+//   • anything at all when CLIENT_URL is unset (fresh install, IP-only setup)
+//   • any origin whose host is a bare IP address or localhost  →  http://1.2.3.4:4000
+//   • any origin whose host matches the request's Host header   →  a domain or
+//     IP that Apache/nginx/Cloudflare is proxying to this same panel
+// So adding a domain later can never break the plain IP:PORT access.
+// ---------------------------------------------------------------------------
+function parseOrigin(origin) {
+  try {
+    return new URL(origin);
+  } catch {
+    return null;
+  }
+}
+
+function isBareHostOrigin(origin) {
+  const url = parseOrigin(origin);
+  if (!url) return false;
+  const host = url.hostname.replace(/^\[|\]$/g, '');
+  if (host === 'localhost' || host === '127.0.0.1' || host === '::1') return true;
+  // IPv4 or IPv6 literal
+  return /^\d{1,3}(\.\d{1,3}){3}$/.test(host) || host.includes(':');
+}
+
+function isSameHostAs(origin, hostHeader) {
+  if (!hostHeader) return false;
+  const url = parseOrigin(origin);
+  if (!url) return false;
+  return url.host.toLowerCase() === String(hostHeader).toLowerCase();
+}
+
+function originAllowed(origin, hostHeader) {
+  if (!origin) return true; // curl, server-to-server, same-origin navigations
+  if (!ALLOWED_ORIGINS.length) return true;
+  if (ALLOWED_ORIGINS.includes(origin)) return true;
+  if (isBareHostOrigin(origin)) return true;
+  if (isSameHostAs(origin, hostHeader)) return true;
+  return false;
+}
+
 const app = express();
 const server = createServer(app);
 const io = new Server(server, {
-  cors: { origin: ALLOWED_ORIGINS.length ? ALLOWED_ORIGINS : '*', credentials: true }
+  cors: {
+    origin(origin, cb) {
+      if (originAllowed(origin)) return cb(null, true);
+      return cb(new Error(`Origin not allowed: ${origin}`));
+    },
+    credentials: true
+  }
 });
 
 app.set('io', io);
@@ -66,16 +115,16 @@ app.use(helmet({ contentSecurityPolicy: false }));
 // Only the local Apache reverse proxy is trusted, so X-Forwarded-For cannot be
 // spoofed by a remote client (and express-rate-limit stops complaining).
 app.set('trust proxy', 'loopback');
-app.use(cors({
-  origin(origin, cb) {
-    // same-origin / curl / server-to-server requests have no Origin header
-    if (!origin) return cb(null, true);
-    if (!ALLOWED_ORIGINS.length) return cb(null, true);
-    if (ALLOWED_ORIGINS.includes(origin)) return cb(null, true);
-    return cb(new Error(`Origin not allowed: ${origin}`));
-  },
-  credentials: true
-}));
+// Built per request so the Host header is available for the same-host check.
+app.use((req, res, next) =>
+  cors({
+    origin(origin, cb) {
+      if (originAllowed(origin, req.headers.host)) return cb(null, true);
+      return cb(new Error(`Origin not allowed: ${origin}`));
+    },
+    credentials: true
+  })(req, res, next)
+);
 app.use(express.json());
 app.use(express.urlencoded({ extended: true }));
 

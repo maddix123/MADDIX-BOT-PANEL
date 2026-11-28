@@ -20,10 +20,32 @@ cp .env.example .env
 | `PORT` | the port the API listens on (default `4000`) |
 | `MONGODB_URI` | e.g. `mongodb://127.0.0.1:27017/maddix_portal_v2` |
 | `JWT_SECRET` | a long random string — `openssl rand -hex 32` |
-| `PUBLIC_URL` | your public HTTPS origin, e.g. `https://panel.example.com` |
+| `PUBLIC_URL` | how the panel reaches itself: `http://1.2.3.4:4000` is fine, no domain needed |
+| `CLIENT_URL` | optional. Empty (default) = accept any origin. Set it only to lock the panel down, e.g. `https://panel.example.com,http://1.2.3.4:4000` |
 
 `install.sh` writes these for you and asks for the admin email, the admin
-password and your WhatsApp number.
+password, your WhatsApp number and — optionally — a domain.
+
+### Domain? Not required
+
+Out of the box the panel is reachable at **`http://YOUR-SERVER-IP:4000`**:
+
+```
+PORT=4000
+PUBLIC_URL=http://YOUR-SERVER-IP:4000
+CLIENT_URL=
+```
+
+`CLIENT_URL` empty means "accept any origin". Even when you set it, the panel
+still accepts bare-IP origins and origins matching the request's `Host` header,
+so `http://IP:4000` never stops working after you add a domain.
+
+Only steps 8 (HTTPS) in this guide need a domain — skip it and everything else
+works over plain HTTP. The one exception is the LivePay **webhook**, which needs
+a URL LivePay can reach: point it at `http://YOUR-SERVER-IP:4000/api/webhooks/livepay`
+if LivePay accepts plain HTTP for your account, otherwise use a domain/tunnel.
+The panel also polls LivePay every 20 s, so payments still settle without a
+webhook.
 
 First login: the admin account created by `install.sh`
 (`ADMIN_EMAIL` / `ADMIN_PASSWORD`). **Change the password immediately** after

@@ -3,7 +3,6 @@ set -e
 
 PANEL_DIR="/opt/maddix-portal-v2"
 PORT="4000"
-DEFAULT_DOMAIN="yourdomain.com"
 
 echo "🔧 Maddix Portal v2 Installer"
 echo "   Open Source WhatsApp Bot Panel"
@@ -13,12 +12,25 @@ if [ "$EUID" -ne 0 ]; then
    exit 1
 fi
 
-echo ""
-echo "🌐 Domain Configuration"
-read -p "Enter your domain (default: $DEFAULT_DOMAIN): " USER_DOMAIN
-DOMAIN=${USER_DOMAIN:-$DEFAULT_DOMAIN}
+SERVER_IP=$(hostname -I 2>/dev/null | awk '{print $1}')
+[ -z "$SERVER_IP" ] && SERVER_IP="YOUR_SERVER_IP"
 
-echo "Using domain: $DOMAIN"
+echo ""
+echo "🌐 Access configuration"
+echo "   The panel works with NO domain at all: http://$SERVER_IP:$PORT"
+echo "   A domain (with automatic HTTPS) is optional — leave this blank to skip it."
+read -p "Enter your domain (leave blank for IP-only): " USER_DOMAIN
+DOMAIN=${USER_DOMAIN:-}
+
+if [ -n "$DOMAIN" ]; then
+    PANEL_URL="https://$DOMAIN"
+    CLIENT_URL="https://$DOMAIN,http://$SERVER_IP:$PORT"
+    echo "Using domain: $DOMAIN  (the IP will keep working too)"
+else
+    PANEL_URL="http://$SERVER_IP:$PORT"
+    CLIENT_URL=""
+    echo "No domain — the panel will be served at http://$SERVER_IP:$PORT"
+fi
 
 read -p "Admin email (default: admin@example.com): " ADMIN_EMAIL_IN
 ADMIN_EMAIL=${ADMIN_EMAIL_IN:-admin@example.com}
@@ -44,9 +56,11 @@ systemctl enable mongod || true
 systemctl start mongod || true
 sleep 3
 
-# Install PM2, Nginx, Certbot
+# Install PM2 (Nginx/Certbot only when a domain was given)
 npm install -g pm2
-apt-get install -y nginx certbot python3-certbot-nginx
+if [ -n "$DOMAIN" ]; then
+    apt-get install -y nginx certbot python3-certbot-nginx
+fi
 
 # Backup old installation if exists
 if [ -d "$PANEL_DIR" ]; then
@@ -68,12 +82,15 @@ cd "$PANEL_DIR"
 ADMIN_PASSWORD="${ADMIN_PASSWORD:-$(openssl rand -base64 18 | tr -d '/+=' | cut -c1-16)}"
 cat > .env << EOF
 PORT=$PORT
-CLIENT_URL=https://$DOMAIN
+# CLIENT_URL is optional. Empty = accept any origin, which is what an IP-only
+# install (http://IP:4000) needs. Set it to a comma separated list to lock the
+# panel down once you have a domain.
+CLIENT_URL=$CLIENT_URL
 MONGODB_URI=mongodb://localhost:27017/maddix_portal_v2
 JWT_SECRET=$(openssl rand -hex 32)
 ADMIN_EMAIL=$ADMIN_EMAIL
 ADMIN_PASSWORD=$ADMIN_PASSWORD
-PANEL_URL=https://$DOMAIN
+PANEL_URL=$PANEL_URL
 WHATSAPP_GROUP_LINK=
 WHATSAPP_CHANNEL_LINK=https://whatsapp.com/channel/YOUR_CHANNEL_ID
 DEFAULT_BOT_COST=5
@@ -92,7 +109,10 @@ cd "$PANEL_DIR/backend"
 pm2 start server.js --name maddix-portal-v2
 pm2 save
 
-# Nginx + SSL Setup
+# Nginx + SSL Setup (only when a domain was supplied)
+if [ -z "$DOMAIN" ]; then
+    echo "⏭  Skipping Nginx/SSL — the panel is reachable directly on port $PORT."
+else
 echo "🌐 Configuring Nginx..."
 rm -f /etc/nginx/sites-enabled/default
 
@@ -123,11 +143,12 @@ certbot --nginx -d "$DOMAIN" --non-interactive --agree-tos --email "admin@$DOMAI
     echo "⚠️ SSL setup failed. You can run manually later:"
     echo "   certbot --nginx -d $DOMAIN"
 }
+fi
 
 echo ""
 echo "✅ Maddix Portal v2 installed successfully!"
 echo ""
-echo "🌐 Access your panel at: https://$DOMAIN"
+echo "🌐 Access your panel at: $PANEL_URL"
 echo ""
 echo "Admin Login:"
 echo "   Email:    $ADMIN_EMAIL"
@@ -136,7 +157,7 @@ echo ""
 echo "   (Save this now — it is also stored in $PANEL_DIR/.env)"
 echo ""
 echo "📌 Features:"
-echo "   - Domain + HTTPS ready"
+echo "   - No domain required (http://IP:$PORT works out of the box)"
 echo "   - Admin can set bot prices"
 echo "   - Admin can create rental packages"
 echo "   - Kango & Jawad bots removed"
